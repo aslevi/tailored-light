@@ -88,7 +88,7 @@ export default {
     const cors = allowed ? {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, X-HS-Debug',
       'Access-Control-Max-Age': '86400',
       'Vary': 'Origin',
     } : { 'Vary': 'Origin' };
