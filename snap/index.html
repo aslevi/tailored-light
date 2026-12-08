@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Snap your window. See it finished. | Hello Shade</title>
+<meta name="description" content="Send one photo of your window. Dana, our designer, picks 3 custom shades for your room and shows them on your window. Pick your favorite, feel the fabrics, and they're at your house in 2–3 weeks.">
+<link rel="canonical" href="https://helloshade.co/snap/">
+<meta property="og:title" content="Snap your window. See it finished. | Hello Shade">
+<meta property="og:description" content="One photo, 3 shades picked for your room, shown on your own window.">
+<meta property="og:image" content="https://helloshade.co/og.jpg">
+<meta name="theme-color" content="#FBF6F0">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<style>
+:root{
+  --bg:#FBF6F0;--paper:#FFFDFB;--blush:#F3DCD3;--line:#EAD7CE;--clay:#A9594A;--clay-d:#8E4A3D;
+  --honey:#E8AE45;--ink:#4A3530;--muted:#7A5F57;
+  --serif:'Fraunces',Georgia,serif;--sans:'DM Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans);overflow-x:hidden}
+a{color:var(--ink)}
+button,input{font:inherit;color:inherit}
+.wrap{max-width:980px;margin:0 auto;padding:0 16px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:60px}
+.brand{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;color:var(--ink)}
+.wordmark{display:inline-flex;align-items:baseline;font-family:var(--serif);font-weight:500;font-variation-settings:'SOFT' 100,'WONK' 0,'opsz' 72;letter-spacing:-0.02em;font-size:26px;line-height:1;white-space:nowrap}
+.wordmark svg{width:.92em;height:.575em;margin-left:.08em;flex:none}
+.top-link{display:inline-flex;align-items:center;min-height:44px;padding:0 4px;font-size:15px;font-weight:500}
+h1,h2,h3{font-family:var(--serif);font-weight:500;font-variation-settings:'SOFT' 100,'WONK' 0;letter-spacing:-.01em;line-height:1.1;margin:0}
+h1{font-size:clamp(34px,9vw,58px)}
+h1 em,h2 em{font-style:italic}
+h2{font-size:clamp(24px,6vw,32px)}
+.lede{color:var(--muted);margin:12px 0 0;max-width:34em;font-size:17px}
+.private{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;color:var(--muted);margin:12px 0 0}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:20px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:10px 20px;border-radius:999px;border:0;font-weight:600;font-size:16px;text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent;text-align:center}
+.btn-primary{background:var(--clay);color:#fff}
+.btn-primary:active,.btn-primary:hover{background:var(--clay-d)}
+.btn-ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.btn-ghost:active{background:var(--ink);color:#FFF8EE}
+.btn-link{background:none;border:0;color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:3px;min-height:44px;cursor:pointer;padding:0 6px}
+.btn-stack{display:flex;flex-direction:column;line-height:1.2;padding:12px 20px}
+.btn-stack small{font-weight:500;font-size:13px;opacity:.9;margin-top:2px}
+.file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.err{color:var(--clay);font-size:14.5px;margin:10px 0 0}
+[hidden]{display:none!important}
+
+/* start */
+.hero{display:grid;gap:22px;padding:14px 0 30px}
+@media (min-width:860px){.hero{grid-template-columns:1.05fr 1fr;align-items:center;padding:30px 0 44px}}
+.start-btns{display:grid;gap:10px;max-width:380px;margin-top:22px}
+.hero-pic{border-radius:20px;overflow:hidden;aspect-ratio:3/2;background:#efe4da;position:relative}
+.hero-pic img{width:100%;height:100%;object-fit:cover;display:block}
+.hero-pic .tag{position:absolute;left:12px;bottom:12px;background:var(--paper);border-radius:999px;padding:6px 12px;font-size:13.5px;font-weight:600;box-shadow:0 2px 10px rgba(0,0,0,.12)}
+.steps{list-style:none;padding:0;margin:0 0 40px;display:grid;gap:10px;grid-template-columns:repeat(2,1fr)}
+@media (min-width:760px){.steps{grid-template-columns:repeat(4,1fr)}}
+.steps li{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:14px}
+.steps b{display:block;font-family:var(--serif);font-weight:500;font-size:19px;margin:2px 0 2px}
+.steps span{color:var(--muted);font-size:14px}
+.steps i{font-style:normal;display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--blush);font-weight:700;font-size:13px}
+
+/* corners */
+.panel{padding:12px;margin:8px 0 28px}
+.stage{position:relative;margin:0 auto;touch-action:pan-y;user-select:none;-webkit-user-select:none;border-radius:14px;overflow:hidden;background:#e9e0d8}
+.stage canvas{display:block;width:100%;height:auto}
+.outline{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.outline polygon{fill:rgba(255,255,255,.12);stroke:#fff;stroke-width:2;stroke-dasharray:6 5;filter:drop-shadow(0 0 1.5px rgba(0,0,0,.55))}
+.handle{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border:0;padding:0;background:none;touch-action:none;cursor:grab;z-index:2}
+.handle::before{content:"";position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--clay);border:3px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.35)}
+.handle:focus-visible::before{outline:3px solid var(--honey);outline-offset:2px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 2px 2px}
+.hint{font-size:14.5px;color:var(--muted);margin:0;flex:1 1 220px}
+.bar .btn{min-width:150px}
+.pill{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:8px 16px;border-radius:999px;background:var(--paper);font-weight:600;font-size:15px;box-shadow:0 2px 10px rgba(0,0,0,.18);z-index:4;white-space:nowrap}
+.spin{width:16px;height:16px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--clay);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+
+/* working */
+.working-stage{position:relative}
+.working-stage canvas{filter:saturate(.7) brightness(1.04);opacity:.75}
+.progress{list-style:none;margin:16px 4px 4px;padding:0;display:grid;gap:8px}
+.progress li{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:15.5px}
+.progress li .dot{width:18px;height:18px;border-radius:50%;border:2px solid var(--line);flex:none;display:grid;place-items:center}
+.progress li.on{color:var(--ink);font-weight:600}
+.progress li.on .dot{border-color:var(--clay);border-top-color:transparent;animation:spin .8s linear infinite}
+.progress li.ok{color:var(--ink)}
+.progress li.ok .dot{background:var(--clay);border-color:var(--clay)}
+.progress li.ok .dot::after{content:"";width:6px;height:9px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg) translate(-1px,-1px)}
+
+/* results */
+.results{display:grid;gap:16px;margin:8px 0 34px}
+@media (min-width:900px){.results{grid-template-columns:minmax(0,1.45fr) minmax(320px,1fr);align-items:start}.side{position:sticky;top:12px}}
+.view{padding:10px}
+.view .stage{touch-action:pan-y}
+.view .stage canvas{transition:opacity .18s}
+.arrow{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,253,251,.92);box-shadow:0 2px 10px rgba(0,0,0,.18);cursor:pointer;display:grid;place-items:center;z-index:3}
+.arrow.prev{left:10px}.arrow.next{right:10px}
+.dots{position:absolute;left:0;right:0;bottom:10px;display:flex;justify-content:center;gap:6px;z-index:3}
+.dots span{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.6);box-shadow:0 0 0 1px rgba(0,0,0,.15)}
+.dots span.on{background:#fff;width:22px;border-radius:4px}
+.thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.thumb{border:0;padding:0;background:none;cursor:pointer;text-align:left;border-radius:12px;color:var(--ink)}
+.thumb canvas{display:block;width:100%;height:auto;border-radius:10px;box-shadow:0 0 0 1.5px var(--line)}
+.thumb[aria-pressed="true"] canvas{box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--ink)}
+.thumb span{display:block;font-size:12.5px;font-weight:600;margin-top:5px;line-height:1.25}
+.thumb small{display:block;font-size:12px;color:var(--muted)}
+.side{padding:18px}
+.slot{display:inline-block;font-size:12.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--clay)}
+.pick-name{font-size:clamp(24px,5.5vw,30px);margin:6px 0 4px}
+.pick-meta{color:var(--muted);margin:0;font-size:15px}
+.pick-price{font-family:var(--serif);font-size:24px;margin:8px 0 0}
+.pick-price small{font-family:var(--sans);font-size:13.5px;color:var(--muted);font-weight:400}
+.dana{display:flex;gap:10px;align-items:flex-start;margin:16px 0 18px}
+.dana img{width:40px;height:40px;border-radius:50%;object-fit:cover;flex:none;background:var(--blush)}
+.bubble{background:var(--blush);border-radius:4px 16px 16px 16px;padding:10px 14px;font-size:15.5px;line-height:1.4}
+.bubble b{display:block;font-size:12.5px;color:#6B5049;font-weight:600;margin-bottom:2px}
+.cta{display:grid;gap:10px}
+.links{display:flex;flex-wrap:wrap;justify-content:center;gap:0 16px;margin-top:6px}
+.links a,.links button{display:inline-flex;align-items:center;min-height:44px;font-weight:600;font-size:15px;background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:3px;color:var(--ink);padding:0}
+.fine{font-size:13px;color:var(--muted);margin:12px 0 0;text-align:center}
+
+/* testing stub */
+.sheet{position:fixed;inset:0;background:rgba(74,53,48,.35);display:grid;place-items:end center;z-index:20;padding:0}
+@media (min-width:640px){.sheet{place-items:center;padding:20px}}
+.sheet-card{background:var(--paper);width:100%;max-width:460px;border-radius:22px 22px 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom))}
+@media (min-width:640px){.sheet-card{border-radius:22px}}
+.badge{display:inline-block;background:#FCEFD6;color:#6B4A12;border-radius:999px;font-size:12.5px;font-weight:700;padding:4px 10px;letter-spacing:.04em;text-transform:uppercase}
+.sheet h3{font-size:24px;margin:10px 0 6px}
+.sheet p{color:var(--muted);margin:0 0 12px;font-size:15px}
+.sheet ul{margin:0 0 16px;padding:0;list-style:none;display:grid;gap:8px}
+.sheet li{display:flex;align-items:center;gap:10px;font-size:15px}
+.sheet li i{width:30px;height:30px;border-radius:50%;flex:none;background-size:cover;box-shadow:0 0 0 1.5px var(--line)}
+footer{border-top:1px solid var(--line);padding:18px 0 32px;font-size:14px;color:var(--muted)}
+footer a{display:inline-flex;min-height:44px;align-items:center;margin-right:14px}
+</style>
+<script defer src="../flow/analytics.js"></script>
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="../"><span class="wordmark" role="img" aria-label="Hello Shade">hello shade<svg viewBox="0 0 64 40" aria-hidden="true"><path d="M32 12V4M43 14.9L47 8M21 14.9L17 8M51 23L58 19M13 23L6 19" stroke="#E8AE45" stroke-width="3.5" stroke-linecap="round"/><path d="M14 34A18 18 0 0 1 50 34Z" fill="#E8AE45"/><rect x="2" y="34" width="60" height="3" rx="1.5" fill="#A9594A"/></svg></span></a>
+  <a class="top-link" href="../shades/">Shop shades</a>
+</header>
+
+<main class="wrap">
+  <!-- 1. Start -->
+  <section id="start">
+    <div class="hero">
+      <div>
+        <h1>Snap your window. See it <em>finished.</em></h1>
+        <p class="lede">Send one photo. Dana, our designer, picks 3 shades for your room and shows them on your window. You pick your favorite.</p>
+        <div class="start-btns">
+          <label class="btn btn-primary" for="cam">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+            Snap your window</label>
+          <label class="btn btn-ghost" for="lib">Choose a photo</label>
+          <button type="button" class="btn-link" id="sample">No photo handy? Try our sample room</button>
+        </div>
+        <input class="file" id="cam" type="file" accept="image/*" capture="environment">
+        <input class="file" id="lib" type="file" accept="image/*">
+        <p class="private"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>We only use your photo to find your window, tidy the room and pick shades. We don't keep it.</span></p>
+        <p class="err" id="err" role="alert" hidden></p>
+      </div>
+      <figure class="hero-pic" style="margin:0"><img src="../images/people/hero-couple.webp" alt="A living room with a linen Roman shade" width="928" height="1152" fetchpriority="high" decoding="async"></figure>
+    </div>
+    <ol class="steps">
+      <li><i>1</i><b>Snap</b><span>One photo of your window.</span></li>
+      <li><i>2</i><b>See 3 picks</b><span>Chosen for your room, on your window.</span></li>
+      <li><i>3</i><b>Feel them</b><span>Swatches of all 3 for $10, credited to your order.</span></li>
+      <li><i>4</i><b>Done</b><span>Made to measure, at your house in 2–3 weeks.</span></li>
+    </ol>
+  </section>
+
+  <!-- 2. Corners -->
+  <section id="corners" hidden>
+    <h2>Is this your <em>window?</em></h2>
+    <div class="card panel">
+      <div class="stage" id="cStage">
+        <canvas id="cCanvas" role="img" aria-label="Your window photo"></canvas>
+        <svg class="outline" id="outline" aria-hidden="true"><polygon points=""/></svg>
+        <button type="button" class="handle" aria-label="Top left corner"></button>
+        <button type="button" class="handle" aria-label="Top right corner"></button>
+        <button type="button" class="handle" aria-label="Bottom right corner"></button>
+        <button type="button" class="handle" aria-label="Bottom left corner"></button>
+        <div class="pill" id="finding" hidden><span class="spin" aria-hidden="true"></span>Finding your window…</div>
+      </div>
+      <div class="bar">
+        <p class="hint" id="hint" aria-live="polite">Drag the 4 dots to the inside corners of your window.</p>
+        <label class="btn-link" for="lib">New photo</label>
+        <button type="button" class="btn btn-primary" id="looksRight">Looks right</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Working -->
+  <section id="working" hidden>
+    <h2>Dana's on <em>it.</em></h2>
+    <div class="card panel">
+      <div class="stage working-stage"><canvas id="wCanvas" role="img" aria-label="Your room"></canvas></div>
+      <ol class="progress" id="progress" aria-live="polite">
+        <li data-k="room"><span class="dot"></span>Tidying up your room</li>
+        <li data-k="picks"><span class="dot"></span>Picking 3 shades for it</li>
+        <li data-k="hang"><span class="dot"></span>Hanging them in your window</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- 4. Results -->
+  <section id="results" hidden>
+    <h2 id="resTitle">Dana's 3 picks for <em>your room.</em></h2>
+    <div class="results">
+      <div class="card view">
+        <div class="stage" id="rStage" aria-roledescription="carousel" aria-label="Your room with each pick">
+          <canvas id="rCanvas" role="img"></canvas>
+          <button type="button" class="arrow prev" id="prev" aria-label="Previous pick"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <button type="button" class="arrow next" id="next" aria-label="Next pick"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+          <div class="dots" id="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+        </div>
+        <div class="thumbs" id="thumbs"></div>
+      </div>
+      <aside class="card side" aria-live="polite">
+        <span class="slot" id="slot">Pick 1 · Best fit</span>
+        <h3 class="pick-name" id="pickName"></h3>
+        <p class="pick-meta" id="pickMeta"></p>
+        <p class="pick-price" id="pickPrice"></p>
+        <div class="dana">
+          <img id="danaPic" src="../images/people/dana-avatar.webp" alt="" width="40" height="40">
+          <p class="bubble" id="reason"><b>Dana</b><span></span></p>
+        </div>
+        <div class="cta">
+          <button type="button" class="btn btn-primary btn-stack" id="swatchBtn">Get all 3 swatches · $10<small>Feel them in your window. $10 comes off your order.</small></button>
+          <a class="btn btn-ghost" id="buyBtn" href="../shades/">Skip swatches, buy this one</a>
+        </div>
+        <div class="links">
+          <a id="studioLink" href="../studio/">See it in 3D</a>
+          <a id="textLink" href="../contact.html">Not quite? Text Dana</a>
+          <label for="lib" style="display:inline-flex;align-items:center;min-height:44px;font-weight:600;font-size:15px;text-decoration:underline;text-underline-offset:3px;cursor:pointer">New photo</label>
+        </div>
+        <p class="fine">Custom made to your size. Exact price once you measure. Measure wrong? We'll remake it free.</p>
+      </aside>
+    </div>
+  </section>
+</main>
+
+<!-- Swatch checkout: testing stub -->
+<div class="sheet" id="stub" hidden role="dialog" aria-modal="true" aria-labelledby="stubTitle">
+  <div class="sheet-card">
+    <span class="badge">Testing</span>
+    <h3 id="stubTitle">Swatch checkout isn't live yet</h3>
+    <p>This is where you'd pay $10 for these 3 swatches (credited to your shade order). We're still setting it up.</p>
+    <ul id="stubList"></ul>
+    <button type="button" class="btn btn-primary" id="stubClose" style="width:100%">Back to my picks</button>
+  </div>
+</div>
+
+<footer class="wrap">
+  <a href="../">Home</a><a href="../shades/">Shop shades</a><a href="../how-to-measure/">How to measure</a><a href="../terms.html">Terms of sale</a><a href="../privacy.html">Privacy</a>
+</footer>
+<script type="module" src="./snap.js"></script>
+</body>
+</html>

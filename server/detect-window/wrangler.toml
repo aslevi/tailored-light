@@ -10,6 +10,17 @@ MODEL = "google/gemma-4-26b-a4b-it"
 # Image model(s) for /restyle ("See it in your room"), tried in order. Default ≈ 3.4¢ per room.
 # RESTYLE_MODEL = "google/gemini-3.1-flash-lite-image,openai/gpt-5-image-mini"
 
+# Model(s) for /picks (Dana's 3 picks), tried in order.
+# PICKS_MODEL = "anthropic/claude-haiku-5.5,google/gemma-4-26b-a4b-it"
+
+# Spend guard for /picks: 6 per minute per visitor.
+[[ratelimits]]
+name = "PICKS_LIMITER"
+namespace_id = "1102"
+  [ratelimits.simple]
+  limit = 6
+  period = 60
+
 # Spend guard for /restyle: 3 per minute per visitor.
 [[ratelimits]]
 name = "RESTYLE_LIMITER"

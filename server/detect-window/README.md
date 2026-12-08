@@ -87,3 +87,12 @@ Sonnet is the only one that is both accurate and inside the 2.5 s budget. It ten
 ```sh
 node -e "import('./worker.js').then(m=>console.log(m.parseWindows('{\"windows\":[{\"corners\":[[0.3,0.1],[0.7,0.1],[0.7,0.5],[0.3,0.5]],\"confidence\":0.9}]}')))"
 ```
+
+## /picks: Dana's 3 picks (for /snap/)
+
+```
+POST /picks       Content-Type: image/jpeg, raw JPEG body, <= 300 KB (a 768 px copy of the straightened room)
+200 {"room":"bedroom","picks":[{"id":"roller|Flax|Cream","reason":"..."}, x3],"fallback":false,"ms":3200}
+```
+
+A vision model (`PICKS_MODEL`, default `anthropic/claude-haiku-5.5`, then `google/gemma-4-26b-a4b-it`) looks at the room and picks 3 different shades from the catalog list in `flow/pick-options.js` (best fit, a different light level, a wildcard), each with a one-line reason. The Worker bundles that file, so ids are checked against the real catalog; anything invalid is replaced with fallback picks and `"fallback": true`. Rate limit: `PICKS_LIMITER`, 6 a minute per visitor. Cost is roughly a cent or less per room (about 4K input tokens plus one small image). Rebuild after changing `catalog.js` (`make-catalog-lite.mjs`), then redeploy the Worker so its option list matches the site.

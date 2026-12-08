@@ -17,6 +17,9 @@ export const DETECT_URL = '';
 // "See it in your room": the same Worker's /restyle route restyles the customer's room around their window with an
 // image model, then Try on opens it. Follows DETECT_URL; with no Worker, Try on opens their straightened photo as is.
 export const RESTYLE_URL = DETECT_URL ? DETECT_URL.replace(/\/+$/, '') + '/restyle' : '';
+// "Snap" (/snap/): Dana's 3 picks for the customer's room, from the same Worker's /picks route. Follows DETECT_URL;
+// with no Worker, /snap/ shows fallback picks (a light-filtering roller, a blackout roller, a woven).
+export const PICKS_URL = DETECT_URL ? DETECT_URL.replace(/\/+$/, '') + '/picks' : '';
 // Reply-time line (used in the studio if shown).
 export const REPLY_PROMISE = '';
 // The designer card next to "Text a designer". DESIGNER_PHOTO: path or URL of a real team photo.

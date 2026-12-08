@@ -10,6 +10,7 @@ Live at https://helloshade.co/ (GitHub Pages, branch `main`, no build step for s
 - `studio/` — Try on (built output; Instagram ads link here). Source: `studio-src/` (Vite + three.js).
   Build: `npm run build` in the source folder, then copy `dist/index.html` and `dist/assets/` into `studio/`.
   The studio loads `rooms/`, `swatches/`, `textures/` and `images/` from the site root via `<meta name="tl-site-root" content="../">`.
+- `snap/` — **Snap** (Instagram landing, in testing): photo of a window → Dana's 3 picks shown on the customer's own (restyled) room → swatches of all 3 ($10, checkout is a testing stub) or buy one. Uses the detect-window Worker's `/`, `/restyle` and `/picks` routes; with no Worker it falls back to manual corner dots, the photo as is, and fixed fallback picks. `?sample` opens the sample room. Picks logic: `flow/pick-options.js` (shared with the Worker); drawing: `flow/shade-draw.js`.
 - `measure/`, `quote/`, `dana/` — customer measuring form, quote page, Dana's board.
 - `try.html`, `rooms.html` — old tools, now redirects to `studio/` (query kept). `inbox.html` — older tool, left as is (noindex).
 

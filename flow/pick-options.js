@@ -1,0 +1,85 @@
+// "Snap → 3 picks": the shade options Dana (the AI) can pick from, plus validation and a no-AI fallback.
+// Shared by the /snap/ page and the detect-window Worker's /picks route (the Worker bundles this file),
+// so the model can only ever pick something we actually sell, at the price the site shows.
+import { CATALOG } from '../try-your-window/catalog-lite.js';
+import { fromPrice } from './pricing.js';
+
+const WOVEN = new Set(['Grasscloth', 'Natural Jute', 'Reed', 'Bamboo', 'Lattice', 'Textured Linen']);
+export const TYPE_LABEL = { roller: 'Roller', roman: 'Roman', woven: 'Woven', zebra: 'Zebra' };
+export const LIGHT_LABEL = {
+  blackout: 'Blackout', filtering: 'Light filtering', sheer: 'Sheer', screen: 'Solar screen',
+  'see-through': 'See-through weave', adjustable: 'Adjustable bands',
+};
+
+function lightOf(type, f) {
+  if (type === 'woven') return 'see-through';
+  if (type === 'zebra') return 'adjustable';
+  if (type === 'roller') return f.light || (f.block >= 0.95 ? 'blackout' : 'filtering');
+  return f.block >= 0.95 ? 'blackout' : f.family === 'Sheer Voile' ? 'sheer' : 'filtering';
+}
+
+// Every pickable option: { id: "type|Family|Color", type, family, color, hex, swatch, light, price, block, screen }
+export const OPTIONS = (() => {
+  const out = [];
+  const add = (type, f) => {
+    for (const c of f.colors) {
+      out.push({
+        id: `${type}|${f.family}|${c.name}`, type, family: f.family, color: c.name, hex: c.hex, swatch: c.swatch || '',
+        light: lightOf(type, f), block: f.block, screen: !!f.screen,
+        price: type === 'woven' ? fromPrice('roman', f.family) : fromPrice(type, f.family),
+      });
+    }
+  };
+  for (const f of CATALOG.roller || []) add('roller', f);
+  for (const f of CATALOG.zebra || []) add('zebra', f);
+  for (const f of CATALOG.roman || []) add(WOVEN.has(f.family) ? 'woven' : 'roman', f);
+  return out;
+})();
+const BY_ID = new Map(OPTIONS.map(o => [o.id.toLowerCase(), o]));
+export const optionById = id => BY_ID.get(String(id || '').trim().toLowerCase()) || null;
+
+// One line per option for the model prompt.
+export const optionLines = () => OPTIONS.map(o => `${o.id} · ${LIGHT_LABEL[o.light]} · ${o.hex} · from $${o.price}`).join('\n');
+
+// Picks used when there is no AI answer: a calm light-filtering roller, a blackout roller, a woven.
+const FALLBACK = [
+  { id: 'roller|Flax|Cream', reason: 'Soft daylight and privacy. The easy, clean choice.' },
+  { id: 'roller|Linen Fleck|Cream', reason: 'Full blackout for sleeping in, in a soft linen look.' },
+  { id: 'woven|Natural Jute|Warm Oat', reason: 'Natural texture that warms up the whole window.' },
+];
+function fallbackOption(i) {
+  const want = optionById(FALLBACK[i].id);
+  if (want) return want;
+  // Catalog changed: take the first option of the right kind.
+  const kind = [o => o.type === 'roller' && o.light === 'filtering', o => o.light === 'blackout', o => o.type === 'woven'][i];
+  return OPTIONS.find(kind) || OPTIONS[i];
+}
+
+const ROOMS = ['bedroom', 'nursery', 'living room', 'kitchen', 'bathroom', 'home office', 'dining room', 'other'];
+const cleanReason = s => String(s || '').replace(/\s+/g, ' ').replace(/^["'\s]+|["'\s]+$/g, '').slice(0, 110);
+
+// Model answer (any shape) -> { room, picks: [{...option, reason}] } with exactly 3 different families.
+// `fallback` is true when any slot had to be filled without the model.
+export function normalizePicks(answer) {
+  const a = answer && typeof answer === 'object' ? answer : {};
+  const picks = [], seen = new Set();
+  for (const p of Array.isArray(a.picks) ? a.picks : []) {
+    const o = optionById(p && p.id);
+    if (!o) continue;
+    const fam = `${o.type}|${o.family}`;
+    if (seen.has(fam)) continue;
+    seen.add(fam);
+    picks.push({ ...o, reason: cleanReason(p.reason) || 'A good fit for this window.' });
+    if (picks.length === 3) break;
+  }
+  let fallback = false;
+  for (let i = 0; picks.length < 3 && i < FALLBACK.length * 2; i++) {
+    const o = fallbackOption(i % FALLBACK.length), fam = `${o.type}|${o.family}`;
+    if (seen.has(fam)) continue;
+    seen.add(fam); fallback = true;
+    picks.push({ ...o, reason: FALLBACK[i % FALLBACK.length].reason });
+  }
+  const room = ROOMS.includes(String(a.room || '').toLowerCase()) ? String(a.room).toLowerCase() : '';
+  return { room, picks, fallback };
+}
+export const fallbackPicks = () => normalizePicks({});

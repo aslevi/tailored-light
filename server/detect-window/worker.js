@@ -9,13 +9,39 @@
 //   again in the result, because image models move things a little.
 //   200 {"image":"data:image/...;base64,...","windows":[...same as above...],"floor":0.82|null,"ms":21000}
 //
+// POST /picks  (raw JPEG, a small copy of the customer's straightened room, <= 300 KB)
+//   Dana picks 3 shades for this room from our catalog (flow/pick-options.js), each with a one-line reason.
+//   200 {"room":"bedroom","picks":[{"id":"roller|Flax|Cream","reason":"..."}, ...], "fallback":false, "ms":3200}
+//   Picks are always 3 real catalog options; if the model fails, fallback picks come back with "fallback":true.
+//
+// Env (picks): PICKS_MODEL (optional, comma-separated, tried in order; default below)
+//              PICKS_LIMITER (optional rate-limit binding, see wrangler.toml)
+//
 // Env (restyle): RESTYLE_MODEL (optional, comma-separated, tried in order; default google/gemini-3.1-flash-lite-image)
 //                RESTYLE_LIMITER (optional rate-limit binding, see wrangler.toml)
 //
 // Env: OPENROUTER_API_KEY (secret, required), MODEL (optional), ALLOWED_ORIGINS (optional, comma separated),
 //      PROVIDER_ORDER (optional, comma separated OpenRouter provider slugs to try first; falls back to any other).
 
+import { optionLines, normalizePicks } from '../../flow/pick-options.js';
+
 const DEFAULT_MODEL = 'google/gemma-4-26b-a4b-it';
+// Dana's taste: Claude Haiku first (good at following the "3 different picks" brief), Gemma as the cheap backup.
+const DEFAULT_PICKS_MODEL = 'anthropic/claude-haiku-5.5,google/gemma-4-26b-a4b-it';
+const PICKS_TIMEOUT_MS = 20000;
+const PICKS_PROMPT = "You are Dana, the designer at Hello Shade, a custom window shade company. This is a customer's photo " +
+  'of their room, straightened so the window faces the camera. Pick exactly 3 shades for this window from the list below. ' +
+  'The customer will choose one, so make the 3 genuinely different:\n' +
+  '1. The best fit: the shade you would recommend first for this room.\n' +
+  '2. A different light level: e.g. blackout for a bedroom or nursery, or a lighter, softer option for a living space.\n' +
+  '3. The wildcard: more texture or character (a woven, a stripe, a Roman), still believable for this home.\n' +
+  'Use at least 2 different shade types. Match colors to the walls, trim, floor and furniture you can see; ' +
+  'quiet neutrals beat loud colors unless the room is bold. For each pick write one short reason (under 80 characters) ' +
+  'the way a friendly designer would text it, specific to what you see in this room (name a color, material or object). ' +
+  'No prices in the reasons. Also say what room this is (bedroom, nursery, living room, kitchen, bathroom, home office, ' +
+  'dining room or other).\n' +
+  'Reply with JSON only, no prose: {"room":"...","picks":[{"id":"<exact id from the list>","reason":"..."}]}\n\n' +
+  'Options (id · light · color hex · price):\n';
 const DEFAULT_ORIGINS = 'https://helloshade.co';
 const MAX_BYTES = 300 * 1024;
 const UPSTREAM_TIMEOUT_MS = 8000;
@@ -75,7 +101,8 @@ export default {
     if (request.method !== 'POST') return reply(405, { error: 'method_not_allowed' });
     if (!env.OPENROUTER_API_KEY) return reply(500, { error: 'not_configured' });
 
-    const restyle = new URL(request.url).pathname.replace(/\/+$/, '') === '/restyle';
+    const path = new URL(request.url).pathname.replace(/\/+$/, '');
+    const restyle = path === '/restyle', picks = path === '/picks';
     const limit = restyle ? RESTYLE_MAX_BYTES : MAX_BYTES;
     const type = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     if (type !== 'image/jpeg') return reply(415, { error: 'send_image_jpeg' });
@@ -86,6 +113,17 @@ export default {
     if (bytes.length < 3 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return reply(400, { error: 'not_a_jpeg' });
 
     const t0 = Date.now();
+    if (picks) {
+      if (env.PICKS_LIMITER) {
+        const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+        const { success } = await env.PICKS_LIMITER.limit({ key: ip });
+        if (!success) return reply(429, { error: 'slow_down' });
+      }
+      const answer = await pickShades('data:image/jpeg;base64,' + toBase64(bytes), env);
+      const out = normalizePicks(answer);
+      // Only ids and reasons go back; the page looks up names, colors and prices in the same catalog.
+      return reply(200, { room: out.room, picks: out.picks.map(p => ({ id: p.id, reason: p.reason })), fallback: out.fallback || !answer, ms: Date.now() - t0 });
+    }
     if (restyle) {
       // Spend guard: a few restyles per minute per visitor (binding is optional).
       if (env.RESTYLE_LIMITER) {
@@ -162,6 +200,50 @@ async function detect(imageUrl, env, withFloor) {
     const fm = /"?floor"?\s*:\s*(-?\d*\.?\d+)/.exec(text);
     if (withFloor && fm) { const v = Number(fm[1]); floor = clamp01(scale1000 || v > 1.5 ? v / 1000 : v); }
     return { windows, floor };
+}
+
+// Ask a vision model for 3 picks. Returns the parsed JSON object, or null if every model failed.
+async function pickShades(imageUrl, env) {
+  const models = (env.PICKS_MODEL || DEFAULT_PICKS_MODEL).split(',').map(s => s.trim()).filter(Boolean);
+  const prompt = PICKS_PROMPT + optionLines();
+  for (const model of models) {
+    const gemma = model.startsWith('google/gemma'), gemini = model.startsWith('google/') && !gemma;
+    const body = {
+      model, temperature: 0.4, max_tokens: 600,
+      messages: [{ role: 'user', content: [
+        { type: 'image_url', image_url: { url: imageUrl } },
+        { type: 'text', text: prompt },
+      ] }],
+    };
+    if (!gemma) body.reasoning = gemini ? { effort: 'minimal' } : { enabled: false };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), PICKS_TIMEOUT_MS);
+    try {
+      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST', signal: ctrl.signal,
+        headers: {
+          'Authorization': 'Bearer ' + env.OPENROUTER_API_KEY, 'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://helloshade.co', 'X-Title': 'Hello Shade picks',
+        },
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) continue;
+      const j = await r.json();
+      const parsed = parseJsonObject(j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content);
+      if (parsed && Array.isArray(parsed.picks) && parsed.picks.length) return parsed;
+    } catch (e) {
+      // timeout or network: try the next model
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+// Lenient JSON: strip ``` fences and prose around the first {...} block.
+export function parseJsonObject(text) {
+  const t = String(text || ''), a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a < 0 || b <= a) return null;
+  try { return JSON.parse(t.slice(a, b + 1)); } catch { return null; }
 }
 
 // Image model via OpenRouter: returns {url: data URL} or {error, status}.

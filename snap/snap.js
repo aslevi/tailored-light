@@ -1,0 +1,327 @@
+// Snap → See 3 picks → Swatches → Buy.
+// 1. The customer snaps their window (or uses our sample room).
+// 2. We find the window corners (DETECT_URL Worker, or they drag the dots) and straighten the photo into a room plate.
+// 3. In parallel: the Worker restyles the room (RESTYLE_URL) and Dana (the AI, PICKS_URL) picks 3 shades from our catalog.
+// 4. We draw each pick on their room. They swipe, pick one, then get swatches of all 3 (testing stub for now) or buy.
+// With no Worker deployed, everything still works: manual dots, their photo as is, and the fallback picks.
+import { DETECT_URL, RESTYLE_URL, PICKS_URL, DANA_SMS, smsHref } from '../flow/config.js';
+import { buildPlate, warpToPlate, PLATE_W, PLATE_H } from '../flow/room-plate.js';
+import { saveMyRoom } from '../flow/my-room.js';
+import { optionById, normalizePicks, fallbackPicks, TYPE_LABEL, LIGHT_LABEL } from '../flow/pick-options.js';
+import { loadTile, composeRoom } from '../flow/shade-draw.js';
+import { money, ESTIMATE_NOTE } from '../flow/pricing.js';
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const slug = s => s.toLowerCase().replace(/&/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const track = (ev, props) => { try { window.posthog && window.posthog.capture(ev, props); } catch {} };
+
+const DEFAULT_CORNERS = [[0.26, 0.2], [0.74, 0.2], [0.74, 0.7], [0.26, 0.7]];
+const SAMPLE = { src: '../try-your-window/sample-window.webp', corners: [[208 / 950, 128 / 633], [740 / 950, 128 / 633], [740 / 950, 491 / 633], [208 / 950, 491 / 633]] };
+const DETECT_PX = 768, DETECT_TIMEOUT_MS = 5000, PICKS_TIMEOUT_MS = 25000, RESTYLE_TIMEOUT_MS = 100000;
+const SLOTS = ['Pick 1 · Best fit', 'Pick 2 · Different light', 'Pick 3 · Wildcard'];
+const THUMB_LABEL = ['Best fit', 'Different light', 'Wildcard'];
+const DROP = 0.68;
+
+const state = { photo: null, corners: null, sample: false, room: null, picks: [], room_type: '', idx: 0, views: [] };
+const screens = ['start', 'corners', 'working', 'results'];
+function show(id) {
+  for (const s of screens) $(s).hidden = s !== id;
+  window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+}
+
+/* ---------------- 1. Photo in ---------------- */
+function toCanvas(img, max = 1600) {
+  const sc = Math.min(1, max / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round((img.naturalWidth || img.width) * sc));
+  cv.height = Math.max(1, Math.round((img.naturalHeight || img.height) * sc));
+  cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+  return cv;
+}
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+const toBlob = (cv, q = 0.86) => new Promise(res => cv.toBlob(res, 'image/jpeg', q));
+function scaled(cv, maxSide) {
+  const sc = Math.min(1, maxSide / Math.max(cv.width, cv.height)), out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(cv.width * sc)); out.height = Math.max(1, Math.round(cv.height * sc));
+  out.getContext('2d').drawImage(cv, 0, 0, out.width, out.height);
+  return out;
+}
+
+async function readFile(input) {
+  const f = input.files && input.files[0]; input.value = '';
+  if (!f) return;
+  $('err').hidden = true;
+  const url = URL.createObjectURL(f);
+  try {
+    const img = await loadImg(url);
+    state.photo = toCanvas(img); state.sample = false;
+    track('snap_photo', { source: input.id });
+    startCorners(DEFAULT_CORNERS, true);
+  } catch {
+    $('err').textContent = "We couldn't open that photo. Try a JPG or PNG, or take a new one."; $('err').hidden = false; show('start');
+  } finally { URL.revokeObjectURL(url); }
+}
+$('cam').addEventListener('change', e => readFile(e.target));
+$('lib').addEventListener('change', e => readFile(e.target));
+$('sample').addEventListener('click', async () => {
+  const img = await loadImg(SAMPLE.src);
+  state.photo = toCanvas(img); state.sample = true; state.corners = SAMPLE.corners.map(p => p.slice());
+  track('snap_photo', { source: 'sample' });
+  makeRoom();
+});
+
+/* ---------------- 2. Corners ---------------- */
+const cStage = $('cStage'), cCanvas = $('cCanvas'), outline = $('outline'), handles = [...cStage.querySelectorAll('.handle')];
+let detectJob = null;
+function startCorners(corners, detect) {
+  state.corners = corners.map(p => p.slice());
+  cCanvas.width = state.photo.width; cCanvas.height = state.photo.height;
+  cCanvas.getContext('2d').drawImage(state.photo, 0, 0);
+  show('corners');
+  requestAnimationFrame(placeHandles);
+  $('hint').textContent = 'Drag the 4 dots to the inside corners of your window.';
+  if (detect && DETECT_URL) detectWindow();
+}
+function placeHandles() {
+  const w = cStage.clientWidth, h = cStage.clientHeight;
+  handles.forEach((el, i) => { const [x, y] = state.corners[i]; el.style.left = x * w + 'px'; el.style.top = y * h + 'px'; });
+  outline.querySelector('polygon').setAttribute('points', state.corners.map(([x, y]) => `${x * w},${y * h}`).join(' '));
+}
+new ResizeObserver(() => { if (!$('corners').hidden) placeHandles(); }).observe(cStage);
+handles.forEach((el, i) => {
+  let off = null;
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId); cancelDetect();
+    const r = cStage.getBoundingClientRect(), [x, y] = state.corners[i];
+    off = [x * r.width - (e.clientX - r.left), y * r.height - (e.clientY - r.top)];
+  });
+  el.addEventListener('pointermove', e => {
+    if (!off) return;
+    const r = cStage.getBoundingClientRect();
+    state.corners[i] = [clamp((e.clientX - r.left + off[0]) / r.width, 0, 1), clamp((e.clientY - r.top + off[1]) / r.height, 0, 1)];
+    placeHandles();
+  });
+  const end = () => { off = null; };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  el.addEventListener('keydown', e => {
+    const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!k) return; e.preventDefault(); cancelDetect();
+    const s = e.shiftKey ? 0.02 : 0.005, [x, y] = state.corners[i];
+    state.corners[i] = [clamp(x + k[0] * s, 0, 1), clamp(y + k[1] * s, 0, 1)];
+    placeHandles();
+  });
+});
+const validQuad = q => Array.isArray(q) && q.length === 4 &&
+  q.every(p => Array.isArray(p) && p.length === 2 && p.every(v => typeof v === 'number' && v >= 0 && v <= 1));
+function cancelDetect() {
+  if (!detectJob) return;
+  detectJob.ctrl.abort(); clearTimeout(detectJob.timer); detectJob = null; $('finding').hidden = true;
+}
+async function detectWindow() {
+  const ctrl = new AbortController(), job = { ctrl, timer: setTimeout(() => ctrl.abort(), DETECT_TIMEOUT_MS) };
+  detectJob = job; $('finding').hidden = false;
+  let windows = [];
+  try {
+    const r = await fetch(DETECT_URL, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: await toBlob(scaled(state.photo, DETECT_PX), 0.8), signal: ctrl.signal });
+    if (!r.ok) throw new Error('detect ' + r.status);
+    const j = await r.json();
+    windows = (Array.isArray(j.windows) ? j.windows : []).filter(w => w && validQuad(w.corners));
+  } catch { windows = []; }
+  if (detectJob !== job) return;
+  clearTimeout(job.timer); detectJob = null; $('finding').hidden = true;
+  if (!windows.length) { $('hint').textContent = "We couldn't spot the window. Drag the 4 dots to its inside corners."; return; }
+  state.corners = windows[0].corners.map(p => p.slice());
+  $('hint').textContent = "Found it. Nudge the dots if they're off.";
+  placeHandles();
+}
+$('looksRight').addEventListener('click', () => { cancelDetect(); makeRoom(); });
+
+/* ---------------- 3. Room + picks ---------------- */
+function step(k, status) {
+  const li = $('progress').querySelector(`[data-k="${k}"]`);
+  li.classList.toggle('on', status === 'on'); li.classList.toggle('ok', status === 'ok');
+}
+function paintWorking(cv) {
+  const w = $('wCanvas'); w.width = cv.width; w.height = cv.height; w.getContext('2d').drawImage(cv, 0, 0);
+}
+const iou = (a, b) => {
+  const ix = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])), iy = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - ix * iy;
+  return u > 0 ? ix * iy / u : 0;
+};
+const bbox = q => [Math.min(...q.map(p => p[0])), Math.min(...q.map(p => p[1])), Math.max(...q.map(p => p[0])), Math.max(...q.map(p => p[1]))];
+
+// Restyle the straightened room; image models move the window a little, so square it up again. Falls back to `base`.
+async function restyleRoom(base) {
+  if (!RESTYLE_URL) return base;
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), RESTYLE_TIMEOUT_MS);
+  try {
+    const r = await fetch(RESTYLE_URL, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: await toBlob(base.canvas, 0.86), signal: ctrl.signal });
+    if (!r.ok) throw new Error('restyle ' + r.status);
+    const j = await r.json(), img = await loadImg(j.image);
+    const sx = PLATE_W / img.naturalWidth, sy = PLATE_H / img.naturalHeight;
+    let best = null, score = 0.3;
+    for (const w of (Array.isArray(j.windows) ? j.windows : [])) {
+      if (!validQuad(w.corners)) continue;
+      const q = w.corners.map(([x, y]) => [x * img.naturalWidth, y * img.naturalHeight]);
+      const s = iou(bbox(q).map((v, i) => v * (i % 2 ? sy : sx)), base.win);
+      if (s > score) { score = s; best = q; }
+    }
+    if (!best) {
+      const cv = document.createElement('canvas'); cv.width = PLATE_W; cv.height = PLATE_H;
+      cv.getContext('2d').drawImage(img, 0, 0, PLATE_W, PLATE_H);
+      return { canvas: cv, win: base.win, floor: j.floor };
+    }
+    const rect = bbox(best).map((v, i) => Math.round(v * (i % 2 ? sy : sx)));
+    return { canvas: warpToPlate(img, best, rect), win: rect, floor: j.floor };
+  } catch { return base; } finally { clearTimeout(timer); }
+}
+
+// Dana's 3 picks for this room (always 3 real options; fallback picks when there's no Worker or it fails).
+async function getPicks(base) {
+  if (!PICKS_URL) return fallbackPicks();
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), PICKS_TIMEOUT_MS);
+  try {
+    const r = await fetch(PICKS_URL, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: await toBlob(scaled(base.canvas, DETECT_PX), 0.8), signal: ctrl.signal });
+    if (!r.ok) throw new Error('picks ' + r.status);
+    return normalizePicks(await r.json());
+  } catch { return fallbackPicks(); } finally { clearTimeout(timer); }
+}
+
+let busy = false;
+async function makeRoom() {
+  if (busy) return; busy = true;
+  show('working');
+  ['room', 'picks', 'hang'].forEach(k => step(k, ''));
+  try {
+    await sleep(30); // let the screen paint before the warp
+    const base = buildPlate(state.photo, state.corners);
+    paintWorking(base.canvas);
+    step('room', 'on'); step('picks', 'on');
+    const t0 = Date.now();
+    const roomP = restyleRoom(base).then(out => { step('room', 'ok'); paintWorking(out.canvas); return out; });
+    const picksP = getPicks(base).then(p => { step('picks', 'ok'); return p; });
+    const [room, picks] = await Promise.all([roomP, picksP]);
+    state.room = room; state.picks = picks.picks; state.room_type = picks.room;
+    step('hang', 'on');
+    await buildViews();
+    const left = 1600 - (Date.now() - t0); if (left > 0) await sleep(left); // long enough to read what happened
+    step('hang', 'ok');
+    saveRoomForStudio(room); // best effort, for "See it in 3D"
+    await sleep(250);
+    showResults();
+    track('snap_picks_shown', { fallback: !!picks.fallback, room: picks.room, picks: state.picks.map(p => p.id) });
+  } catch (e) {
+    console.error(e);
+    show('start');
+    $('err').textContent = "Something went wrong setting up your room. Try another photo, or text Dana a photo instead."; $('err').hidden = false;
+  } finally { busy = false; }
+}
+async function saveRoomForStudio(room) {
+  try {
+    const [x0, y0, x1, y1] = room.win;
+    const floor = typeof room.floor === 'number' && room.floor > 0.3 ? Math.round(room.floor * PLATE_H) : Math.round(y1 + (PLATE_H - y1) * 0.55);
+    await saveMyRoom({ blob: await toBlob(room.canvas, 0.9), win: [x0, y0, x1, y1], floor: Math.max(floor, y1 + 20) });
+  } catch {}
+}
+
+/* ---------------- 4. Results ---------------- */
+const rCanvas = $('rCanvas');
+const tileCache = new Map();
+async function tileFor(p) { if (!tileCache.has(p.id)) tileCache.set(p.id, await loadTile(p)); return tileCache.get(p.id); }
+async function buildViews() {
+  state.views = [];
+  for (const p of state.picks) {
+    const tile = await tileFor(p);
+    state.views.push({
+      big: composeRoom(state.room.canvas, state.room.win, p, tile, 1200, DROP),
+      small: composeRoom(state.room.canvas, state.room.win, p, tile, 360, DROP),
+    });
+  }
+}
+function productName(p) { return `${p.family} ${TYPE_LABEL[p.type]}`; }
+function productHref(p) {
+  const style = p.type === 'woven' ? 'woven' : p.type;
+  return `../shades/${style}/${slug(p.family)}/?c=${encodeURIComponent(p.color)}`;
+}
+function studioHref(p) {
+  return '../studio/?' + new URLSearchParams({ room: 'mine', s: p.type === 'woven' ? 'roman' : p.type, f: p.family, c: p.color });
+}
+function showResults() {
+  const room = state.room_type && state.room_type !== 'other' ? `your ${state.room_type}` : 'your room';
+  $('resTitle').innerHTML = `Dana's 3 picks for <em>${room}.</em>`;
+  $('thumbs').replaceChildren(...state.picks.map((p, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'thumb'; b.setAttribute('aria-label', `${SLOTS[i]}: ${productName(p)} in ${p.color}`);
+    const cv = state.views[i].small; cv.setAttribute('aria-hidden', 'true');
+    const t = document.createElement('span'); t.textContent = THUMB_LABEL[i];
+    const s = document.createElement('small'); s.textContent = `${p.family}`;
+    b.append(cv, t, s);
+    b.addEventListener('click', () => select(i));
+    return b;
+  }));
+  show('results');
+  select(0, true);
+}
+function select(i, first) {
+  const n = state.picks.length;
+  state.idx = ((i % n) + n) % n;
+  const p = state.picks[state.idx], v = state.views[state.idx];
+  rCanvas.width = v.big.width; rCanvas.height = v.big.height;
+  rCanvas.getContext('2d').drawImage(v.big, 0, 0);
+  rCanvas.setAttribute('aria-label', `Your room with the ${productName(p)} in ${p.color}`);
+  [...$('dots').children].forEach((d, k) => d.classList.toggle('on', k === state.idx));
+  [...$('thumbs').children].forEach((t, k) => t.setAttribute('aria-pressed', k === state.idx ? 'true' : 'false'));
+  $('slot').textContent = SLOTS[state.idx];
+  $('pickName').textContent = `${productName(p)} in ${p.color}`;
+  $('pickMeta').textContent = LIGHT_LABEL[p.light] + (p.type === 'zebra' ? ' · ' + ESTIMATE_NOTE : '');
+  $('pickPrice').innerHTML = `From ${money(p.price)} <small>per window</small>`;
+  $('reason').querySelector('span').textContent = p.reason;
+  $('buyBtn').href = productHref(p);
+  $('studioLink').href = studioHref(p);
+  const body = `Hi Dana! I tried Snap. I like the ${productName(p)} in ${p.color} (${SLOTS[state.idx]}). Can you help me with size and price?`;
+  $('textLink').href = DANA_SMS ? smsHref(DANA_SMS, body) : '../contact.html';
+  if (!first) track('snap_pick_view', { slot: state.idx + 1, id: p.id });
+}
+$('prev').addEventListener('click', () => select(state.idx - 1));
+$('next').addEventListener('click', () => select(state.idx + 1));
+document.addEventListener('keydown', e => {
+  if ($('results').hidden || !$('stub').hidden) return;
+  if (e.key === 'ArrowLeft') select(state.idx - 1);
+  if (e.key === 'ArrowRight') select(state.idx + 1);
+});
+// Swipe between picks.
+(() => {
+  let x0 = null, y0 = 0;
+  const st = $('rStage');
+  st.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; x0 = e.clientX; y0 = e.clientY; });
+  st.addEventListener('pointerup', e => {
+    if (x0 == null) return;
+    const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) select(state.idx + (dx < 0 ? 1 : -1));
+  });
+  st.addEventListener('pointercancel', () => { x0 = null; });
+})();
+$('buyBtn').addEventListener('click', () => track('snap_buy_click', { slot: state.idx + 1, id: state.picks[state.idx].id }));
+
+/* ---------------- Swatches: testing stub ---------------- */
+$('swatchBtn').addEventListener('click', () => {
+  track('snap_swatches_click', { picks: state.picks.map(p => p.id), viewing: state.idx + 1 });
+  $('stubList').replaceChildren(...state.picks.map(p => {
+    const li = document.createElement('li'), dot = document.createElement('i');
+    dot.style.backgroundColor = p.hex;
+    if (p.swatch) dot.style.backgroundImage = `url(../swatches/${p.swatch}.webp)`;
+    li.append(dot, document.createTextNode(`${productName(p)} in ${p.color}`));
+    return li;
+  }));
+  $('stub').hidden = false; $('stubClose').focus();
+});
+const closeStub = () => { $('stub').hidden = true; $('swatchBtn').focus(); };
+$('stubClose').addEventListener('click', closeStub);
+$('stub').addEventListener('click', e => { if (e.target === $('stub')) closeStub(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('stub').hidden) closeStub(); });
+
+// ?sample opens the sample room straight away (handy for ads and testing).
+if (new URLSearchParams(location.search).has('sample')) $('sample').click();
