@@ -35,8 +35,17 @@ export const OPTIONS = (() => {
   for (const f of CATALOG.roman || []) add(WOVEN.has(f.family) ? 'woven' : 'roman', f);
   return out;
 })();
-const BY_ID = new Map(OPTIONS.map(o => [o.id.toLowerCase(), o]));
-export const optionById = id => BY_ID.get(String(id || '').trim().toLowerCase()) || null;
+const norm = id => String(id || '').split('|').map(x => x.trim().replace(/\s+/g, ' ').toLowerCase()).join('|');
+const BY_ID = new Map(OPTIONS.map(o => [norm(o.id), o]));
+// Lenient: ignores spacing and case, and accepts a woven family filed under "roman" (or the other way round).
+export function optionById(id) {
+  const key = norm(id), hit = BY_ID.get(key);
+  if (hit) return hit;
+  const [type, family, color] = key.split('|');
+  if (!family || !color) return null;
+  const alt = type === 'roman' ? 'woven' : type === 'woven' ? 'roman' : null;
+  return (alt && BY_ID.get(`${alt}|${family}|${color}`)) || null;
+}
 
 // One line per option for the model prompt.
 export const optionLines = () => OPTIONS.map(o => `${o.id} · ${LIGHT_LABEL[o.light]} · ${o.hex} · from $${o.price}`).join('\n');

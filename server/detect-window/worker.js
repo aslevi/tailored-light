@@ -23,7 +23,7 @@
 // Env: OPENROUTER_API_KEY (secret, required), MODEL (optional), ALLOWED_ORIGINS (optional, comma separated),
 //      PROVIDER_ORDER (optional, comma separated OpenRouter provider slugs to try first; falls back to any other).
 
-import { optionLines, normalizePicks } from '../../flow/pick-options.js';
+import { optionLines, normalizePicks, optionById } from '../../flow/pick-options.js';
 
 const DEFAULT_MODEL = 'google/gemma-4-26b-a4b-it';
 // Dana's taste: Claude Haiku first (good at following the "3 different picks" brief), Gemma as the cheap backup.
@@ -119,10 +119,12 @@ export default {
         const { success } = await env.PICKS_LIMITER.limit({ key: ip });
         if (!success) return reply(429, { error: 'slow_down' });
       }
-      const answer = await pickShades('data:image/jpeg;base64,' + toBase64(bytes), env);
-      const out = normalizePicks(answer);
+      const got = await pickShades('data:image/jpeg;base64,' + toBase64(bytes), env);
+      const out = got.answer ? normalizePicks(got.answer) : normalizePicks({});
       // Only ids and reasons go back; the page looks up names, colors and prices in the same catalog.
-      return reply(200, { room: out.room, picks: out.picks.map(p => ({ id: p.id, reason: p.reason })), fallback: out.fallback || !answer, ms: Date.now() - t0 });
+      const body = { room: out.room, picks: out.picks.map(p => ({ id: p.id, reason: p.reason })), fallback: !got.answer || out.fallback, model: got.model || null, ms: Date.now() - t0 };
+      if (request.headers.get('X-HS-Debug') === '1') body.debug = got.tries;
+      return reply(200, body);
     }
     if (restyle) {
       // Spend guard: a few restyles per minute per visitor (binding is optional).
@@ -202,10 +204,13 @@ async function detect(imageUrl, env, withFloor) {
     return { windows, floor };
 }
 
-// Ask a vision model for 3 picks. Returns the parsed JSON object, or null if every model failed.
+// Ask vision models for 3 picks, in order, until one gives 3 valid catalog picks.
+// Returns { answer, model, tries }: answer is the best parsed JSON (or null), tries says what each model did.
 async function pickShades(imageUrl, env) {
   const models = (env.PICKS_MODEL || DEFAULT_PICKS_MODEL).split(',').map(s => s.trim()).filter(Boolean);
   const prompt = PICKS_PROMPT + optionLines();
+  let best = null, bestModel = null, bestValid = -1;
+  const tries = [];
   for (const model of models) {
     const gemma = model.startsWith('google/gemma'), gemini = model.startsWith('google/') && !gemma;
     const body = {
@@ -227,17 +232,27 @@ async function pickShades(imageUrl, env) {
         },
         body: JSON.stringify(body),
       });
-      if (!r.ok) continue;
+      if (!r.ok) { tries.push({ model, status: r.status }); continue; }
       const j = await r.json();
-      const parsed = parseJsonObject(j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content);
-      if (parsed && Array.isArray(parsed.picks) && parsed.picks.length) return parsed;
+      const text = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+      const parsed = parseJsonObject(text);
+      const valid = parsed && Array.isArray(parsed.picks) ? validCount(parsed) : 0;
+      tries.push({ model, valid, raw: String(text).slice(0, 1200) });
+      if (parsed && valid > bestValid) { best = parsed; bestModel = model; bestValid = valid; }
+      if (valid >= 3) break;
     } catch (e) {
-      // timeout or network: try the next model
+      tries.push({ model, error: e && e.name === 'AbortError' ? 'timeout' : 'network' });
     } finally {
       clearTimeout(timer);
     }
   }
-  return null;
+  return { answer: best, model: bestModel, tries };
+}
+// How many of the model's picks are real, different catalog shades (0-3).
+function validCount(parsed) {
+  const fams = new Set();
+  for (const p of parsed.picks || []) { const o = optionById(p && p.id); if (o) fams.add(o.type + '|' + o.family); }
+  return Math.min(3, fams.size);
 }
 // Lenient JSON: strip ``` fences and prose around the first {...} block.
 export function parseJsonObject(text) {
