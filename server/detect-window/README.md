@@ -96,3 +96,12 @@ POST /picks       Content-Type: image/jpeg, raw JPEG body, <= 300 KB (a 768 px c
 ```
 
 A vision model (`PICKS_MODEL`, default `anthropic/claude-haiku-5.5`, then `google/gemma-4-26b-a4b-it`) looks at the room and picks 3 different shades from the catalog list in `flow/pick-options.js` (best fit, a different light level, a wildcard), each with a one-line reason. The Worker bundles that file, so ids are checked against the real catalog; anything invalid is replaced with fallback picks and `"fallback": true`. Rate limit: `PICKS_LIMITER`, 6 a minute per visitor. Cost is roughly a cent or less per room (about 4K input tokens plus one small image). Rebuild after changing `catalog.js` (`make-catalog-lite.mjs`), then redeploy the Worker so its option list matches the site.
+
+## Dana by text (`dana.js`)
+
+Customers text a photo; Dana (Claude via OpenRouter) asks a few questions, then recommends 3 shades and texts a link to `/snap/?t=…` that shows them on the customer's window. Channel: Sendblue (iMessage/SMS) now, Twilio later.
+
+- **Rule book:** Google Doc in Drive → Work → Hello Shade → "Dana Rule Book". Must be shared "Anyone with the link: Viewer". Dana re-reads it about once a minute (`GUIDE_URL`) and keeps the last good copy if Google is unreachable. The fabric list and prices are added automatically from `flow/pick-options.js`.
+- **Inbox:** `https://<worker>/dana/admin?k=DANA_KEY` shows every conversation, lets you pause Dana and text as yourself.
+- **Setup:** `npx wrangler kv namespace create DANA_KV` (paste the id into `wrangler.toml`), set `SENDBLUE_NUMBER`, then `npx wrangler secret put` for `DANA_KEY`, `SENDBLUE_API_KEY_ID`, `SENDBLUE_API_SECRET`, deploy, and point Sendblue's receive webhook at `https://<worker>/dana/sendblue?k=DANA_KEY`.
+- **Test without texting:** `POST /dana/test?k=DANA_KEY` with `{"from":"+1555…","text":"hi","image_url":"https://…jpg"}` returns Dana's reply and sends nothing.

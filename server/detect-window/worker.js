@@ -24,6 +24,7 @@
 //      PROVIDER_ORDER (optional, comma separated OpenRouter provider slugs to try first; falls back to any other).
 
 import { optionLines, normalizePicks, optionById } from '../../flow/pick-options.js';
+import { isDanaPath, handleDana, adminImage } from './dana.js';
 
 const DEFAULT_MODEL = 'google/gemma-4-26b-a4b-it';
 // Dana's taste: Claude Haiku first (good at following the "3 different picks" brief), Gemma as the cheap backup.
@@ -81,7 +82,13 @@ const PROMPT_1000 = ASK +
   'Reply with JSON only: {"windows":[{"corners":[[x,y],[x,y],[x,y],[x,y]],"confidence":0.0}]}';
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
+    // Dana by text (webhooks, admin inbox, /snap/ views) has its own auth and CORS: see dana.js.
+    const danaPath = new URL(request.url).pathname.replace(/\/+$/, '');
+    if (isDanaPath(danaPath)) {
+      if (danaPath.startsWith('/dana/img/')) { const a = await adminImage(request, env); if (a) return a; }
+      return handleDana(request, env, ctx, { detect, toBase64 });
+    }
     const origins = (env.ALLOWED_ORIGINS || DEFAULT_ORIGINS).split(',').map(s => s.trim()).filter(Boolean);
     const origin = request.headers.get('Origin') || '';
     const allowed = origins.includes(origin);

@@ -4,13 +4,16 @@
 // 3. In parallel: the Worker restyles the room (RESTYLE_URL) and Dana (the AI, PICKS_URL) picks 3 shades from our catalog.
 // 4. We draw each pick on their room. They swipe, pick one, then get swatches of all 3 (testing stub for now) or buy.
 // With no Worker deployed, everything still works: manual dots, their photo as is, and the fallback picks.
-import { DETECT_URL, RESTYLE_URL, PICKS_URL, DANA_SMS, smsHref } from '../flow/config.js';
+import { DETECT_URL as CFG_DETECT, WORKER_URL, DANA_SMS, smsHref } from '../flow/config.js';
 import { buildPlate, warpToPlate, PLATE_W, PLATE_H } from '../flow/room-plate.js';
 import { saveMyRoom } from '../flow/my-room.js';
 import { optionById, normalizePicks, fallbackPicks, TYPE_LABEL, LIGHT_LABEL } from '../flow/pick-options.js';
 import { loadTile, composeRoom } from '../flow/shade-draw.js';
 import { money, ESTIMATE_NOTE } from '../flow/pricing.js';
 
+// /snap/ uses the Worker even while Try on your window doesn't (DETECT_URL there stays '').
+const BASE = (CFG_DETECT || WORKER_URL || '').replace(/\/+$/, '');
+const DETECT_URL = BASE, RESTYLE_URL = BASE ? BASE + '/restyle' : '', PICKS_URL = BASE ? BASE + '/picks' : '';
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const slug = s => s.toLowerCase().replace(/&/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -323,5 +326,43 @@ $('stubClose').addEventListener('click', closeStub);
 $('stub').addEventListener('click', e => { if (e.target === $('stub')) closeStub(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('stub').hidden) closeStub(); });
 
+/* ---------------- From a text: /snap/?t=TOKEN ---------------- */
+// Dana texted a link: load the customer's photo, window and picks from the Worker and go straight to the results.
+async function fromDana(token) {
+  show('working');
+  ['room', 'picks', 'hang'].forEach(k => step(k, ''));
+  try {
+    const r = await fetch(`${BASE}/dana/view?t=${encodeURIComponent(token)}`);
+    if (!r.ok) throw new Error('view ' + r.status);
+    const v = await r.json();
+    // fetch() (not <img src>) so the CORS headers apply and the canvas isn't tainted.
+    const ir = await fetch(v.image);
+    if (!ir.ok) throw new Error('img ' + ir.status);
+    const img = await loadImg(URL.createObjectURL(await ir.blob()));
+    state.photo = toCanvas(img); state.sample = false;
+    state.corners = validQuad(v.corners) ? v.corners : DEFAULT_CORNERS.map(p => p.slice());
+    const base = buildPlate(state.photo, state.corners);
+    paintWorking(base.canvas);
+    step('picks', 'ok'); step('room', 'on');
+    const t0 = Date.now();
+    state.room = await restyleRoom(base); step('room', 'ok'); paintWorking(state.room.canvas);
+    const n = normalizePicks({ room: v.room, picks: v.picks });
+    state.picks = n.picks; state.room_type = n.room;
+    step('hang', 'on');
+    await buildViews();
+    const left = 1200 - (Date.now() - t0); if (left > 0) await sleep(left);
+    step('hang', 'ok');
+    saveRoomForStudio(state.room);
+    showResults();
+    track('snap_from_text', { picks: state.picks.map(p => p.id) });
+  } catch (e) {
+    console.error(e);
+    show('start');
+    $('err').textContent = "That link has expired or didn't load. Snap your window again, or text Dana."; $('err').hidden = false;
+  }
+}
+
+const qs = new URLSearchParams(location.search);
+if (qs.get('t') && BASE) fromDana(qs.get('t'));
 // ?sample opens the sample room straight away (handy for ads and testing).
-if (new URLSearchParams(location.search).has('sample')) $('sample').click();
+else if (qs.has('sample')) $('sample').click();

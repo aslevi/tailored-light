@@ -17,6 +17,9 @@ export const DETECT_URL = '';
 // "See it in your room": the same Worker's /restyle route restyles the customer's room around their window with an
 // image model, then Try on opens it. Follows DETECT_URL; with no Worker, Try on opens their straightened photo as is.
 export const RESTYLE_URL = DETECT_URL ? DETECT_URL.replace(/\/+$/, '') + '/restyle' : '';
+// The deployed detect-window Worker (photo service + Dana by text). Only /snap/ uses it for now; Try on your window
+// keeps using DETECT_URL above, so setting this doesn't change that page.
+export const WORKER_URL = 'https://hs-detect-window.arieh-s-levi.workers.dev';
 // "Snap" (/snap/): Dana's 3 picks for the customer's room, from the same Worker's /picks route. Follows DETECT_URL;
 // with no Worker, /snap/ shows fallback picks (a light-filtering roller, a blackout roller, a woven).
 export const PICKS_URL = DETECT_URL ? DETECT_URL.replace(/\/+$/, '') + '/picks' : '';
