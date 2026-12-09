@@ -103,5 +103,6 @@ Customers text a photo; Dana (Claude via OpenRouter) asks a few questions, then 
 
 - **Rule book:** Google Doc in Drive → Work → Hello Shade → "Dana Rule Book". Must be shared "Anyone with the link: Viewer". Dana re-reads it about once a minute (`GUIDE_URL`) and keeps the last good copy if Google is unreachable. The fabric list and prices are added automatically from `flow/pick-options.js`.
 - **Inbox:** `https://<worker>/dana/admin?k=DANA_KEY` shows every conversation, lets you pause Dana and text as yourself.
+- **Deploys:** automatic. Cloudflare Workers Builds deploys this folder on every push to main (dashboard → hs-detect-window → Settings → Builds).
 - **Setup:** `npx wrangler kv namespace create DANA_KV` (paste the id into `wrangler.toml`), set `SENDBLUE_NUMBER`, then `npx wrangler secret put` for `DANA_KEY`, `SENDBLUE_API_KEY_ID`, `SENDBLUE_API_SECRET`, deploy, and point Sendblue's receive webhook at `https://<worker>/dana/sendblue?k=DANA_KEY`.
 - **Test without texting:** `POST /dana/test?k=DANA_KEY` with `{"from":"+1555…","text":"hi","image_url":"https://…jpg"}` returns Dana's reply and sends nothing.
