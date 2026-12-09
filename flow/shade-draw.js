@@ -44,7 +44,9 @@ export function loadTile(o, root = '../') {
 }
 
 function fabricPattern(ctx, o, tile, W) {
-  const size = Math.max(48, Math.round(W / 3.5));
+  // A swatch scan covers a few inches of fabric; a window is a few feet. Draw it at roughly that scale so it reads as
+  // a weave, not a printed pattern.
+  const size = Math.max(20, Math.round(W / 10));
   const cv = document.createElement('canvas'); cv.width = cv.height = size;
   const x = cv.getContext('2d');
   if (o.type === 'woven' && !tile) {
@@ -58,7 +60,9 @@ function fabricPattern(ctx, o, tile, W) {
       y += h;
     }
   } else if (tile) {
-    x.drawImage(tile, 0, 0, size, size);
+    // Base color plus the scanned texture at reduced contrast: the color stays true and the weave stays subtle.
+    x.fillStyle = o.hex; x.fillRect(0, 0, size, size);
+    x.globalAlpha = 0.55; x.drawImage(tile, 0, 0, size, size); x.globalAlpha = 1;
   } else {
     x.fillStyle = o.hex; x.fillRect(0, 0, size, size);
     for (let i = 0; i < size; i += 2) { x.fillStyle = `rgba(0,0,0,${0.025 + 0.02 * Math.sin(i * 1.7)})`; x.fillRect(0, i, size, 1); }

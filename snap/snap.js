@@ -13,7 +13,10 @@ import { money, ESTIMATE_NOTE } from '../flow/pricing.js';
 
 // /snap/ uses the Worker even while Try on your window doesn't (DETECT_URL there stays '').
 const BASE = (CFG_DETECT || WORKER_URL || '').replace(/\/+$/, '');
-const DETECT_URL = BASE, RESTYLE_URL = BASE ? BASE + '/restyle' : '', PICKS_URL = BASE ? BASE + '/picks' : '';
+// The AI "tidy up" of the room changed too much (wall colors, bedding), so it's off: customers see their real room.
+// ?tidy=1 turns it back on for testing.
+const TIDY = new URLSearchParams(location.search).get('tidy') === '1';
+const DETECT_URL = BASE, RESTYLE_URL = BASE && TIDY ? BASE + '/restyle' : '', PICKS_URL = BASE ? BASE + '/picks' : '';
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const slug = s => s.toLowerCase().replace(/&/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -142,6 +145,26 @@ async function detectWindow() {
 $('looksRight').addEventListener('click', () => { cancelDetect(); makeRoom(); });
 
 /* ---------------- 3. Room + picks ---------------- */
+// What the customer sees: their own photo (not the straightened plate, whose edges smear), cropped around the
+// window, with the window as the bounding box of the corners. room.plate keeps the straightened version for 3D.
+function photoView(photo, corners) {
+  const W = photo.width, H = photo.height;
+  const q = corners.map(([x, y]) => [x * W, y * H]);
+  const bx0 = Math.min(...q.map(p => p[0])), bx1 = Math.max(...q.map(p => p[0]));
+  const by0 = Math.min(...q.map(p => p[1])), by1 = Math.max(...q.map(p => p[1]));
+  const ww = bx1 - bx0, wh = by1 - by0;
+  // 4:3 crop about twice the window's width, window slightly above center; shrink to fit the photo if needed.
+  let cw = Math.max(ww * 1.9, wh * 2.2 * 4 / 3), ch = cw * 3 / 4;
+  const s = Math.min(1, W / cw, H / ch); cw *= s; ch *= s;
+  let cx = (bx0 + bx1) / 2 - cw / 2, cy = (by0 + by1) / 2 - ch * 0.45;
+  cx = clamp(cx, 0, W - cw); cy = clamp(cy, 0, H - ch);
+  const out = document.createElement('canvas');
+  const sc = Math.min(1, 1600 / cw);
+  out.width = Math.round(cw * sc); out.height = Math.round(ch * sc);
+  out.getContext('2d').drawImage(photo, cx, cy, cw, ch, 0, 0, out.width, out.height);
+  return { canvas: out, win: [(bx0 - cx) * sc, (by0 - cy) * sc, (bx1 - cx) * sc, (by1 - cy) * sc] };
+}
+
 function step(k, status) {
   const li = $('progress').querySelector(`[data-k="${k}"]`);
   li.classList.toggle('on', status === 'on'); li.classList.toggle('ok', status === 'ok');
@@ -204,7 +227,11 @@ async function makeRoom() {
     paintWorking(base.canvas);
     step('room', 'on'); step('picks', 'on');
     const t0 = Date.now();
-    const roomP = restyleRoom(base).then(out => { step('room', 'ok'); paintWorking(out.canvas); return out; });
+    const roomP = (RESTYLE_URL ? restyleRoom(base) : Promise.resolve(null)).then(out => {
+      const view = out && out !== base ? out : { ...photoView(state.photo, state.corners), plate: base };
+      if (!view.plate) view.plate = out;
+      step('room', 'ok'); paintWorking(view.canvas); return view;
+    });
     const picksP = getPicks(base).then(p => { step('picks', 'ok'); return p; });
     const [room, picks] = await Promise.all([roomP, picksP]);
     state.room = room; state.picks = picks.picks; state.room_type = picks.room;
@@ -212,7 +239,7 @@ async function makeRoom() {
     await buildViews();
     const left = 1600 - (Date.now() - t0); if (left > 0) await sleep(left); // long enough to read what happened
     step('hang', 'ok');
-    saveRoomForStudio(room); // best effort, for "See it in 3D"
+    saveRoomForStudio(room.plate || room); // best effort, for "See it in 3D"
     await sleep(250);
     showResults();
     track('snap_picks_shown', { fallback: !!picks.fallback, room: picks.room, picks: state.picks.map(p => p.id) });
@@ -345,14 +372,16 @@ async function fromDana(token) {
     paintWorking(base.canvas);
     step('picks', 'ok'); step('room', 'on');
     const t0 = Date.now();
-    state.room = await restyleRoom(base); step('room', 'ok'); paintWorking(state.room.canvas);
+    const restyled = RESTYLE_URL ? await restyleRoom(base) : null;
+    state.room = restyled && restyled !== base ? { ...restyled, plate: restyled } : { ...photoView(state.photo, state.corners), plate: base };
+    step('room', 'ok'); paintWorking(state.room.canvas);
     const n = normalizePicks({ room: v.room, picks: v.picks });
     state.picks = n.picks; state.room_type = n.room;
     step('hang', 'on');
     await buildViews();
     const left = 1200 - (Date.now() - t0); if (left > 0) await sleep(left);
     step('hang', 'ok');
-    saveRoomForStudio(state.room);
+    saveRoomForStudio(state.room.plate);
     showResults();
     track('snap_from_text', { picks: state.picks.map(p => p.id) });
   } catch (e) {

@@ -28,7 +28,7 @@ const VISION_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gi
 // The fixed part of Dana's instructions: how to answer. Everything about *what* to say lives in the rule book.
 const CORE = `You are texting with a customer as Dana. Follow the RULE BOOK below; it is written by the business owner and wins over your own habits.
 Reply as one text message: plain text, no markdown, no bullet characters, no links unless the rule book gives them. Keep it short.
-You may only recommend shades from the FABRIC LIST (use the exact id). When you recommend, recommend exactly 3 and put them in "picks"; in "reply" introduce them briefly in words (names and colors, one short reason each). A link that shows the 3 picks on the customer's window is added automatically after your reply when they have sent a photo, so you can say "I put them on your window so you can see" but never write a URL yourself.
+You may only recommend shades from the FABRIC LIST (use the exact id). When you recommend, recommend exactly 3 and put them in "picks". In "reply", talk like an expert: name the shade types and why each suits this room (light, privacy, how the room is used, what's already in it). Don't list color names; the link shows the colors. A link that shows the 3 picks on the customer's window is added automatically after your reply when they have sent a photo, so you can say "I put them on your window so you can see" but never write a URL yourself.
 Only recommend once you know the room and the customer's main goal, and you have seen a photo (or they said they can't send one). Before that, ask one or two short questions per text.
 Use "notes" to remember what you've learned (only fields you know).
 Set "handoff": true when the rule book says to hand off to a person.
@@ -109,7 +109,13 @@ export async function handleDana(request, env, ctx, helpers) {
 }
 
 /* ---------------- one incoming message ---------------- */
+// Feel like a person: a short pause to "read", the typing bubble, then a reply that takes a little while to "write".
+const READ_MS = 1500, MIN_REPLY_MS = 6000, MAX_REPLY_MS = 16000, MS_PER_CHAR = 45, MAX_TOTAL_MS = 25000;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
 async function onMessage(env, helpers, { from, text, imageUrl, channel }) {
+  const t0 = Date.now();
+  if (channel !== 'test') { await sleep(READ_MS); typing(env, channel, from); }
   const th = await loadThread(env, from);
   th.channel = channel === 'test' ? (th.channel || 'test') : channel;
   const said = String(text || '').trim();
@@ -152,6 +158,11 @@ async function onMessage(env, helpers, { from, text, imageUrl, channel }) {
   if (link) reply = `${reply}\n\n${link}`;
   th.msgs.push({ role: 'dana', text: reply, ts: Date.now(), model: ans && ans._model, picks: link ? th.picks : undefined });
   await saveThread(env, th);
+  if (channel !== 'test') {
+    const want = Math.min(MAX_REPLY_MS, Math.max(MIN_REPLY_MS, reply.length * MS_PER_CHAR));
+    const wait = Math.min(want - (Date.now() - t0), MAX_TOTAL_MS - (Date.now() - t0));
+    if (wait > 0) { typing(env, channel, from); await sleep(wait); }
+  }
   await sendText(env, channel, from, reply);
   return { reply, picks: th.picks && link ? th.picks : null, link, handoff: !!(ans && ans.handoff), notes: th.notes, model: ans && ans._model, tries: ans && ans._tries };
 }
@@ -296,6 +307,15 @@ function parseObj(text) {
 }
 
 /* ---------------- sending ---------------- */
+// The "..." bubble (iMessage only, best effort).
+function typing(env, channel, to) {
+  if (channel !== 'sendblue' || !env.SENDBLUE_NUMBER) return;
+  fetch('https://api.sendblue.com/api/send-typing-indicator', {
+    method: 'POST',
+    headers: { 'sb-api-key-id': env.SENDBLUE_API_KEY_ID, 'sb-api-secret-key': env.SENDBLUE_API_SECRET, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ number: to, from_number: env.SENDBLUE_NUMBER }),
+  }).catch(() => {});
+}
 async function sendText(env, channel, to, text) {
   if (channel === 'test') return { skipped: 'test' };
   if (channel === 'sendblue') {
