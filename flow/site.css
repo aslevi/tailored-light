@@ -97,7 +97,7 @@ p{text-wrap:pretty}
 /* ---------- Header ---------- */
 .site-header{position:sticky;top:0;z-index:40;background:var(--header-bg);border-bottom:1px solid var(--line)}
 .site-header .bar{display:flex;align-items:center;gap:12px;height:62px}
-.brand{display:inline-flex;align-items:center;gap:10px;font:400 23px/1 var(--serif);text-decoration:none;color:var(--ink-2);white-space:nowrap;padding:8px 0}
+.brand{display:inline-flex;align-items:center;gap:10px;font:400 23px/1 var(--wordmark);text-decoration:none;color:var(--ink-2);white-space:nowrap;padding:8px 0}
 .brand img{width:30px;height:30px;border-radius:7px}
 .nav{display:none;align-items:center;gap:2px;margin-left:28px}
 .nav>a,.nav>details>summary{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 12px;text-decoration:none;font-size:15px;font-weight:600;cursor:pointer;list-style:none}
@@ -917,3 +917,67 @@ h1 em,main h2 em{font-style:italic;font-weight:350;color:var(--ink);font-variati
 .band .btn.gold{background:transparent;color:var(--ink);border-color:var(--ink)}
 .band .btn.gold:hover{background:var(--ink);color:#FFF8EE}
 .fit-band svg{color:var(--ink)}
+
+
+/* =====================================================================================================
+   WARM MODERN (Dec 2026). Same Blush & Honey palette, sun logo and Fraunces wordmark; everything else
+   reads intentionally designed instead of "default soft serif": a geometric display face (Bricolage
+   Grotesque), sage + oak supporting colors, confident 12px-radius buttons, structured bands and cards.
+   This layer overrides the rules above; delete it to roll back.
+   ===================================================================================================== */
+:root{
+  --wordmark:'Fraunces',Georgia,serif;              /* logo only */
+  --serif:'Bricolage Grotesque','DM Sans',system-ui,sans-serif;  /* headings (name kept so old rules follow) */
+  --bg:#FAF7F2;          /* warm off-white */
+  --paper:#FFFFFF;
+  --card:#FFFFFF;
+  --sage-deep:#4F5D46;   /* deep sage: accents, step numbers, section labels */
+  --sage-tint:#E6EADF;   /* sage band */
+  --oak:#B98A5E;         /* oak: thin rules, small details */
+  --line:#EADFD7;
+  --accent-text:#4F5D46;
+  --sage:#4F5D46;        /* focus rings + legacy accent */
+  --radius:12px;
+  --shadow:0 1px 0 rgba(74,53,48,.06),0 12px 32px -12px rgba(74,53,48,.18);
+}
+body{font-feature-settings:'ss01' on}
+h1,h2,.statement h2{font-family:var(--serif);font-weight:650;letter-spacing:-.025em;font-variation-settings:'opsz' 72}
+h1{font-size:clamp(38px,8.4vw,68px);line-height:1}
+h2{font-size:clamp(28px,5vw,44px);line-height:1.04}
+h3{font-family:var(--serif);font-weight:600;letter-spacing:-.01em;font-size:18px}
+/* The old "one italic phrase per headline" becomes a color shift, no italics */
+h1 em,h2 em,.statement em{font-style:normal;color:var(--sage-deep)}
+h1 em::after{content:none}
+.tile b,.pcard .name,.trust b,.family h3,.compare h3,.proof h3,.mega li a b,.mega-feature b{font-family:var(--serif);font-weight:600;letter-spacing:-.01em}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font:600 11.5px/1 var(--sans);letter-spacing:.16em;color:var(--sage-deep);
+  padding:7px 11px;border:1px solid #CFD6C4;border-radius:999px;background:rgba(230,234,223,.6)}
+/* Buttons: confident rounded rectangles */
+.btn,.button,a.btn,button.btn{border-radius:12px!important;font-weight:600;letter-spacing:.005em}
+/* Cards + imagery */
+.tile img,.pcard img,.tile .ph,.pcard .ph,.hero-media img,.hero-img img{border-radius:16px!important}
+.tile,.pcard{transition:transform .2s ease}
+.tile:hover,.pcard:hover{transform:translateY(-2px)}
+/* Section rhythm: alternate sage and blush bands, with a thin oak rule on section heads */
+.section-head{border-top:1px solid var(--line);padding-top:22px}
+.band{background:var(--sage-tint)!important;color:var(--ink)}
+.band h2,.band h3{color:var(--ink)!important}
+.band.light{background:var(--paper)!important}
+/* Steps: big numerals in sage */
+.step-list li::before,.steps-c .n,.how-text .n{font-family:var(--serif)!important;font-weight:700;color:var(--sage-deep);border-color:#CFD6C4!important;background:var(--sage-tint)!important}
+/* Header: crisper */
+.site-head,header.site-head{backdrop-filter:saturate(1.2) blur(8px);background:rgba(250,247,242,.88)!important;border-bottom:1px solid var(--line)}
+.d-avatar{font-family:var(--serif)}
+
+/* Warm modern: beat the Nov 2026 "calmer layout" rules (same specificity, later wins) */
+h1,main h2,.studio-copy h1,.list-hero h1,.page-hero h1{font-weight:650;letter-spacing:-.025em;font-variation-settings:'opsz' 72}
+main h2{font-size:clamp(30px,4.6vw,48px);line-height:1.04}
+h1 em,main h2 em{font-style:normal;font-weight:inherit;color:var(--sage-deep);font-variation-settings:normal}
+h3,.steps3 h3{font-family:var(--serif);font-weight:600;letter-spacing:-.01em}
+.steps3 .n{font:700 15px/1 var(--sans);font-style:normal;color:var(--sage-deep);font-variation-settings:normal;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--sage-tint)}
+.steps3 li{border-top:0;padding:22px;background:var(--paper,#fff);border-radius:var(--radius)}
+.pcard .name,.tile b{font-weight:600}
+.section{padding:52px 0}
+@media (min-width:900px){.section{padding:72px 0}.studio-hero{padding:40px 0 48px}}
+.sheet-num{font-size:17px;line-height:1.5;margin:6px 0 16px}
+.sheet-num b{font:650 28px/1.2 var(--serif);letter-spacing:-.01em;color:var(--ink)}
+.sheet-desk .btn{width:100%}

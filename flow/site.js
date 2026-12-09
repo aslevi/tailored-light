@@ -76,19 +76,25 @@ function openSheet(body) {
       <div class="designer" data-designer><span class="d-avatar" data-designer-avatar aria-hidden="true">D</span><div><b data-designer-name>Dana</b><span>Your designer</span></div></div>
       <p>Send a photo of your window or a look you like. We'll help you pick, measure and order.</p>
       <a class="btn gold" data-sheet-go href="#">Open Messages</a>
+      <div class="sheet-desk" data-sheet-desk hidden><p class="sheet-num">Text a photo from your phone to<br><b>${pretty(DANA_SMS)}</b></p><a class="btn" href="${root}snap/">Or try it here on the web</a></div>
     </div>`;
     fillDesigners(sheet);
     document.body.append(sheet);
     sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('.sheet-close')) closeSheet(); });
   }
-  sheet.querySelector('[data-sheet-go]').href = danaHref(body);
+  const go = sheet.querySelector('[data-sheet-go]');
+  go.href = danaHref(body);
+  go.hidden = DESKTOP;
+  sheet.querySelector('[data-sheet-desk]').hidden = !DESKTOP;
   lastFocus = document.activeElement;
   sheet.hidden = false;
   document.addEventListener('keydown', onKey);
-  sheet.querySelector('[data-sheet-go]').focus();
+  (DESKTOP ? sheet.querySelector('.sheet-close') : go).focus();
 }
+// Computers can't send a text: any Dana link there opens the sheet with the number instead.
+const DESKTOP = matchMedia('(hover: hover) and (pointer: fine)').matches;
 document.addEventListener('click', e => {
-  const a = e.target.closest('[data-text-sheet]');
+  const a = e.target.closest(DESKTOP ? '[data-text-sheet],[data-dana]:not([data-dana-number]),a[href^="sms:"]' : '[data-text-sheet]');
   if (!a || !DANA_SMS || e.metaKey || e.ctrlKey || e.shiftKey) return;
   e.preventDefault();
   openSheet(a.dataset.body);
