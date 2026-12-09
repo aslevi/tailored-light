@@ -367,7 +367,10 @@ async function callModel(env, system, merged) {
       if (!r.ok) { tries.push({ model, status: r.status, err: (await r.text()).slice(0, 300) }); continue; }
       const j = await r.json();
       const text = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+      // Junk that looks like markup or tool calls is never sent to a customer: try the next model.
+      if (/<\/?[a-z][\w:-]*[\s>]|<invoke|antml/i.test(text) && !parseObj(text)) { tries.push({ model, junk: text.slice(0, 120) }); continue; }
       const parsed = parseObj(text);
+      if (parsed && typeof parsed.reply === 'string' && /<invoke|<\/?[a-z][\w:-]*>/i.test(parsed.reply)) { tries.push({ model, junk: parsed.reply.slice(0, 120) }); continue; }
       if (parsed && (parsed.skip === true || (Array.isArray(parsed.price_check) && parsed.price_check.length) || (typeof parsed.reply === 'string' && parsed.reply.trim()))) {
         if (typeof parsed.reply === 'string') parsed.reply = parsed.reply.replace(/https?:\/\/\S+/g, '').replace(/\*\*/g, '').trim();
         return { ...parsed, _model: model, _tries: tries };
