@@ -11,7 +11,7 @@ SITE_URL = "https://helloshade.co"
 # The rule book: Google Doc shared "anyone with the link can view"; Dana re-reads it about once a minute.
 GUIDE_URL = "https://docs.google.com/document/d/1QPzN8IcL_yU-Q0arPvpFo7EmRSfBjHR7ZNJJ4XmLZRU/export?format=txt"
 # Your Sendblue number, E.164 (required on Sendblue's free plan).
-SENDBLUE_NUMBER = ""
+SENDBLUE_NUMBER = "+14055635396"
 # DANA_MODEL = "anthropic/claude-sonnet-5.5,anthropic/claude-haiku-5.5,google/gemma-4-26b-a4b-it"
 MODEL = "google/gemma-4-26b-a4b-it"
 # Image model(s) for /restyle ("See it in your room"), tried in order. Default ≈ 3.4¢ per room.
@@ -39,4 +39,4 @@ namespace_id = "1101"
 # Dana's memory (conversations, photos). Create with: npx wrangler kv namespace create DANA_KV
 [[kv_namespaces]]
 binding = "DANA_KV"
-id = "PASTE_DANA_KV_ID"
+id = "5d73c2fe4bd34c92a7b845be53c99731"
