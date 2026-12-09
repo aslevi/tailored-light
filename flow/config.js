@@ -1,5 +1,5 @@
 // Shared settings for Hello Shade flow pages. Change Dana's number here only.
-export const DANA_SMS = ''; // business texting line goes here; '' = not live yet (buttons go to the contact page)
+export const DANA_SMS = '+14055635396'; // Dana's texting line (Sendblue). '' = buttons go to the contact page
 // Public contact email for policy pages. Leave '' to hide the email line.
 export const CONTACT_EMAIL = '';
 // Samples ($10 for up to 5 fabrics, credited to the shade order). Leave '' and the samples button texts a designer,

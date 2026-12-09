@@ -15,6 +15,10 @@ document.querySelectorAll('[data-dana]').forEach(a => {
   a.href = danaHref(a.dataset.body);
   if (a.hasAttribute('data-dana-number')) { if (DANA_SMS) a.textContent = pretty(DANA_SMS); else (a.closest('p') || a).hidden = true; }
 });
+// Older pages link "Text a designer" straight to the contact page: send those to Dana too.
+document.querySelectorAll('a[href*="contact.html"]:not([data-text-sheet]):not([data-dana])').forEach(a => {
+  if (DANA_SMS && /text|dana|designer/i.test(a.textContent)) a.href = danaHref(a.dataset.body);
+});
 document.querySelectorAll('[data-dana-text]').forEach(el => { if (DANA_SMS) el.textContent = pretty(DANA_SMS); else el.hidden = true; });
 // Texting line not live yet: show the "opening soon" notes.
 document.querySelectorAll('[data-no-texting]').forEach(el => { el.hidden = !!DANA_SMS; });
