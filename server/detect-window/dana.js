@@ -16,7 +16,7 @@
 // Env: OPENROUTER_API_KEY, DANA_KEY, SENDBLUE_API_KEY_ID, SENDBLUE_API_SECRET (secrets); IMAGES (Cloudflare Images binding);
 //      SENDBLUE_NUMBER, GUIDE_URL, SITE_URL, DANA_MODEL (vars); DANA_KV (KV binding).
 import { optionLines, normalizePicks, optionById, TYPE_LABEL } from '../../flow/pick-options.js';
-import { quote, money, ESTIMATE_NOTE, PRICE_HOLD_NOTE } from '../../flow/pricing.js';
+import { quote, money, ESTIMATE_NOTE, PRICE_HOLD_NOTE, liningAvailable } from '../../flow/pricing.js';
 import { sameRoomServer } from './imgcheck.js';
 
 const DEFAULT_DANA_MODEL = 'anthropic/claude-sonnet-5.5,anthropic/claude-haiku-5.5,google/gemma-4-26b-a4b-it';
@@ -330,11 +330,13 @@ async function askDana(env, th, extra = '') {
 // Exact prices for the shades and sizes Dana asked about, one line each.
 export function priceLines(checks) {
   const out = [];
-  for (const c of checks.slice(0, 12)) {
+  for (let c of checks.slice(0, 12)) {
     const o = optionById(c && c.id);
     const w = Number(c && c.width), h = Number(c && c.height);
     if (!o || !(w > 0) || !(h > 0)) continue;
     const style = o.type === 'woven' ? 'roman' : o.type;
+    // Lining only exists on some Roman fabrics; Blackout Linen is already blackout.
+    if (c.lining && !liningAvailable(style, o.family)) { c = { ...c, lining: false }; out.push(`(Note: ${o.family} ${TYPE_LABEL[o.type]} can't take a room-darkening lining${o.light === 'blackout' ? ' because it is already blackout' : ''}; offer Raw Linen, Soft Cotton or Ticking Stripe Romans if they want a lined Roman.)`); }
     // Wider than our widest single shade: split into equal side-by-side shades.
     if (w > 96 && h <= 120) {
       const k = Math.ceil(w / 96), each = Math.floor((w / k) * 8) / 8;
