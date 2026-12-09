@@ -1,0 +1,27 @@
+# Deploys the photo service + Dana (server/detect-window) to Cloudflare whenever it changes on main.
+# Needs two repository secrets (Settings -> Secrets and variables -> Actions):
+#   CLOUDFLARE_API_TOKEN   a Cloudflare API token from the "Edit Cloudflare Workers" template
+#   CLOUDFLARE_ACCOUNT_ID  the account ID shown on the Cloudflare dashboard (Workers & Pages, right side)
+# The Worker's own secrets (OpenRouter, Sendblue, DANA_KEY) stay in Cloudflare and aren't touched.
+name: Deploy photo service
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/detect-window/**'
+      - 'flow/pick-options.js'
+      - 'flow/pricing.js'
+      - 'try-your-window/catalog-lite.js'
+  workflow_dispatch:
+concurrency: deploy-worker
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: server/detect-window
+          command: deploy
