@@ -41,10 +41,14 @@ const BY_ID = new Map(OPTIONS.map(o => [norm(o.id), o]));
 export function optionById(id) {
   const key = norm(id), hit = BY_ID.get(key);
   if (hit) return hit;
-  const [type, family, color] = key.split('|');
+  const parts = key.split('|');
+  // "Family|Color" with no type, or a type that doesn't match: find that family and color under any type.
+  const [family, color] = parts.length >= 3 ? parts.slice(-2) : parts;
   if (!family || !color) return null;
-  const alt = type === 'roman' ? 'woven' : type === 'woven' ? 'roman' : null;
-  return (alt && BY_ID.get(`${alt}|${family}|${color}`)) || null;
+  for (const t of ['roller', 'roman', 'woven', 'zebra']) { const o = BY_ID.get(`${t}|${family}|${color}`); if (o) return o; }
+  // Family name with the type word in it ("Soft Cotton Roman") or color with extra words.
+  const fam = family.replace(/\b(roller|roman|woven|zebra|shade)s?\b/g, '').trim();
+  return OPTIONS.find(o => o.family.toLowerCase() === fam && (o.color.toLowerCase() === color || color.includes(o.color.toLowerCase()))) || null;
 }
 
 // One line per option for the model prompt.
