@@ -44,3 +44,7 @@ id = "5d73c2fe4bd34c92a7b845be53c99731"
 # Cloudflare Images: converts customers' iPhone photos (HEIC) to JPEG for Dana. Free plan includes 5,000 a month.
 [images]
 binding = "IMAGES"
+
+# Dana's follow-ups: checked hourly (only sends 9am-8pm New York time, Mon-Sat).
+[triggers]
+crons = ["17 * * * *"]

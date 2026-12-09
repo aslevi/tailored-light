@@ -16,6 +16,7 @@
 // Env: OPENROUTER_API_KEY, DANA_KEY, SENDBLUE_API_KEY_ID, SENDBLUE_API_SECRET (secrets); IMAGES (Cloudflare Images binding);
 //      SENDBLUE_NUMBER, GUIDE_URL, SITE_URL, DANA_MODEL (vars); DANA_KV (KV binding).
 import { optionLines, normalizePicks, optionById, TYPE_LABEL } from '../../flow/pick-options.js';
+import { quote, money, ESTIMATE_NOTE, PRICE_HOLD_NOTE } from '../../flow/pricing.js';
 
 const DEFAULT_DANA_MODEL = 'anthropic/claude-sonnet-5.5,anthropic/claude-haiku-5.5,google/gemma-4-26b-a4b-it';
 const MAX_HISTORY = 40;            // messages kept per thread
@@ -23,17 +24,21 @@ const MAX_IMAGE_BYTES = 6 * 1024 * 1024;   // after conversion
 const MAX_RAW_BYTES = 20 * 1024 * 1024;    // Cloudflare Images input limit
 const MODEL_TIMEOUT_MS = 45000;
 const GUIDE_TTL_MS = 60000;
+const TEST_DAILY_CAP = 300;
 const VISION_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 // The fixed part of Dana's instructions: how to answer. Everything about *what* to say lives in the rule book.
 const CORE = `You are texting with a customer as Dana. Follow the RULE BOOK below; it is written by the business owner and wins over your own habits.
 Reply as one text message: plain text, no markdown, no bullet characters, no links unless the rule book gives them. Keep it short.
-You may only recommend shades from the FABRIC LIST (use the exact id). When you recommend, recommend exactly 3 and put them in "picks". In "reply", talk like an expert: name the shade types and why each suits this room (light, privacy, how the room is used, what's already in it). Don't list color names; the link shows the colors. A link that shows the 3 picks on the customer's window is added automatically after your reply when they have sent a photo, so you can say "I put them on your window so you can see" but never write a URL yourself.
+You may only recommend shades from the FABRIC LIST (use the exact id). When you recommend, recommend exactly 3 and put them in "picks". In "reply", talk like an expert: name the shade types and why each suits this room (light, privacy, how the room is used, what's already in it). Don't list color names; the link shows the colors. When they've sent a photo, pictures of the 3 picks on their own window are texted automatically right after your reply, labeled "Best fit", "Different light" and "Wildcard", so you can say something like "Here's how they'd look on your window" but never write a URL yourself. Order your picks to match: best fit first, different light second, wildcard third.
+Write like texting: short. Separate thoughts with a blank line; each one becomes its own text bubble. At most 3 bubbles, 1-2 sentences each.
 Only recommend once you know the room and the customer's main goal, and you have seen a photo (or they said they can't send one). Before that, ask one or two short questions per text.
 Use "notes" to remember what you've learned (only fields you know).
 Set "handoff": true when the rule book says to hand off to a person.
+Exact prices: never guess or do the math yourself. When the customer has given a window size (width x height in inches) and an exact price would help, fill "price_check" with the shades and sizes and leave "reply" short; you will get the exact prices back and then write the real reply. Lining (Roman only) and liner ("filter" or "dark", woven only) are optional.
+For a customer with several windows or rooms, keep track of them in notes.rooms (e.g. "primary bedroom 2 windows; dining room 1 window").
 Respond with JSON only, no prose around it:
-{"reply":"...","picks":null or [{"id":"<exact id>","reason":"<short reason>"}],"handoff":false,"notes":{"name":"","room":"","goal":"","light":"","style":"","paint":"","windows":"","other":""}}`;
+{"reply":"...","picks":null or [{"id":"<exact id>","reason":"<short reason>"}],"price_check":null or [{"id":"<exact id>","width":36,"height":60,"lining":false,"liner":""}],"handoff":false,"notes":{"name":"","room":"","rooms":"","goal":"","light":"","style":"","paint":"","windows":"","sizes":"","other":""}}`;
 
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
 const html = body => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
@@ -46,6 +51,14 @@ export function isDanaPath(path) { return path === '/dana' || path.startsWith('/
 export async function handleDana(request, env, ctx, helpers) {
   const url = new URL(request.url), path = url.pathname.replace(/\/+$/, '');
   if (!env.DANA_KV) return json(500, { error: 'DANA_KV not bound' });
+
+  // Rendered pick pictures for texts (Sendblue needs a public URL ending in a file extension).
+  if (path.startsWith('/dana/media/')) {
+    const id = path.split('/').pop().replace(/\.jpg$/, '');
+    const img = /^[a-f0-9]{20,}$/.test(id) && await env.DANA_KV.get('media:' + id, 'arrayBuffer');
+    if (!img) return json(404, { error: 'not_found' });
+    return new Response(img, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' } });
+  }
 
   // Public reads for the /snap/ page (token-protected, CORS for our site).
   if (path === '/dana/view' || path.startsWith('/dana/img/')) {
@@ -65,6 +78,31 @@ export async function handleDana(request, env, ctx, helpers) {
     return new Response(img.value, { headers: { 'Content-Type': (img.metadata && img.metadata.type) || 'image/jpeg', 'Cache-Control': 'private, max-age=3600', ...cors } });
   }
 
+  // Test door: lets the team (and Claude) run scripted conversations from helloshade.co without the admin key.
+  // Only fake "test:" numbers, never sends a text, capped per day. GET /dana/try?from=test:x shows the thread.
+  if (path === '/dana/try') {
+    const origins = (env.ALLOWED_ORIGINS || 'https://helloshade.co').split(',').map(s => s.trim());
+    const origin = request.headers.get('Origin') || '';
+    const cors = origins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Vary': 'Origin' } : null;
+    if (request.method === 'OPTIONS') return new Response(null, { status: cors ? 204 : 403, headers: { ...(cors || {}), 'Access-Control-Allow-Methods': 'GET,POST', 'Access-Control-Allow-Headers': 'Content-Type' } });
+    if (!cors) return json(403, { error: 'origin_not_allowed' });
+    if (request.method === 'GET') {
+      const from = url.searchParams.get('from') || '';
+      if (!from.startsWith('test:')) return json(400, { error: 'test numbers only' }, cors);
+      return json(200, await loadThread(env, from), cors);
+    }
+    const b = await request.json().catch(() => ({}));
+    const from = String(b.from || '');
+    if (!from.startsWith('test:')) return json(400, { error: 'test numbers only' }, cors);
+    const day = 'trycount:' + new Date().toISOString().slice(0, 10);
+    const n = Number(await env.DANA_KV.get(day) || 0);
+    if (n >= TEST_DAILY_CAP) return json(429, { error: 'daily_test_cap' }, cors);
+    await env.DANA_KV.put(day, String(n + 1), { expirationTtl: 3 * 86400 });
+    if (b.reset) { await env.DANA_KV.delete('thread:' + from); return json(200, { reset: true }, cors); }
+    if (b.followup) return json(200, await followUp(env, await loadThread(env, from), true), cors);
+    return json(200, await onMessage(env, helpers, { from, text: b.text || '', imageUrl: b.image_url || '', channel: 'test', origin: url.origin }), cors);
+  }
+
   if (!keyOk(url, env)) return json(403, { error: 'forbidden' });
 
   if (path === '/dana/sendblue' && request.method === 'POST') {
@@ -77,14 +115,14 @@ export async function handleDana(request, env, ctx, helpers) {
       if (seen) return json(200, { ok: true, duplicate: true });
       await env.DANA_KV.put('seen:' + m.message_handle, '1', { expirationTtl: 86400 });
     }
-    ctx.waitUntil(onMessage(env, helpers, { from: m.number, text: m.content || '', imageUrl: m.media_url || '', channel: 'sendblue' }));
+    ctx.waitUntil(onMessage(env, helpers, { from: m.number, text: m.content || '', imageUrl: m.media_url || '', channel: 'sendblue', origin: url.origin }));
     return json(200, { ok: true });
   }
 
   if (path === '/dana/test' && request.method === 'POST') {
     const b = await request.json().catch(() => ({}));
     if (!b.from) return json(400, { error: 'from required' });
-    const out = await onMessage(env, helpers, { from: String(b.from), text: b.text || '', imageUrl: b.image_url || '', channel: 'test' });
+    const out = await onMessage(env, helpers, { from: String(b.from), text: b.text || '', imageUrl: b.image_url || '', channel: 'test', origin: url.origin });
     return json(200, out);
   }
 
@@ -109,13 +147,12 @@ export async function handleDana(request, env, ctx, helpers) {
 }
 
 /* ---------------- one incoming message ---------------- */
-// Feel like a person: a short pause to "read", the typing bubble, then a reply that takes a little while to "write".
-const READ_MS = 1500, MIN_REPLY_MS = 6000, MAX_REPLY_MS = 16000, MS_PER_CHAR = 45, MAX_TOTAL_MS = 25000;
+// Replies go out as soon as they're ready (Zev: instant), as short separate bubbles.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function onMessage(env, helpers, { from, text, imageUrl, channel }) {
+async function onMessage(env, helpers, { from, text, imageUrl, channel, origin }) {
   const t0 = Date.now();
-  if (channel !== 'test') { await sleep(READ_MS); typing(env, channel, from); }
+  if (channel !== 'test') typing(env, channel, from);
   const th = await loadThread(env, from);
   th.channel = channel === 'test' ? (th.channel || 'test') : channel;
   const said = String(text || '').trim();
@@ -131,6 +168,7 @@ async function onMessage(env, helpers, { from, text, imageUrl, channel }) {
   if (th.stopped) { await saveThread(env, th); return { ignored: 'stopped' }; }
 
   const msg = { role: 'user', text: said, ts: Date.now() };
+  th.followups = 0;
   if (imageUrl) {
     const photo = await storePhoto(env, helpers, imageUrl).catch(e => ({ error: String(e && e.message || e) }));
     if (photo && photo.id) { msg.img = photo.id; th.photo = photo; }
@@ -144,27 +182,32 @@ async function onMessage(env, helpers, { from, text, imageUrl, channel }) {
   const ans = await askDana(env, th);
   let reply = (ans && ans.reply) || "Sorry, I missed that. Mind sending it again?";
   if (ans && ans.notes) th.notes = mergeNotes(th.notes, ans.notes);
-  let link = '';
+  let link = '', renderJob = null;
   if (ans && Array.isArray(ans.picks) && ans.picks.length) {
     const n = normalizePicks({ room: th.notes.room, picks: ans.picks });
     th.picks = n.picks.map(p => ({ id: p.id, reason: p.reason }));
     if (th.photo && th.photo.id) {
+      // Keep a 3D-studio link on file (Dana can share it if they ask to see more), but don't send it by default.
       const token = rid(12);
       await env.DANA_KV.put('view:' + token, JSON.stringify({ photo: th.photo.id, corners: th.photo.corners || null, picks: th.picks, room: th.notes.room || '', name: th.notes.name || '', from }), { expirationTtl: 60 * 86400 });
       link = `${(env.SITE_URL || 'https://helloshade.co').replace(/\/+$/, '')}/snap/?t=${token}`;
+      th.studioLink = link;
+      renderJob = renderPicks(env, helpers, th.photo, n.picks, origin);
     }
   }
   if (ans && ans.handoff) th.flagged = Date.now();
-  if (link) reply = `${reply}\n\n${link}`;
   th.msgs.push({ role: 'dana', text: reply, ts: Date.now(), model: ans && ans._model, picks: link ? th.picks : undefined });
   await saveThread(env, th);
-  if (channel !== 'test') {
-    const want = Math.min(MAX_REPLY_MS, Math.max(MIN_REPLY_MS, reply.length * MS_PER_CHAR));
-    const wait = Math.min(want - (Date.now() - t0), MAX_TOTAL_MS - (Date.now() - t0));
-    if (wait > 0) { typing(env, channel, from); await sleep(wait); }
+  await sendBubbles(env, channel, from, reply);
+  // Pictures of the 3 picks on their room, in the thread (no link out). Takes a few seconds; the text goes first.
+  if (renderJob) {
+    typing(env, channel, from);
+    const pics = await renderJob;
+    for (const p of pics) if (p.url) await sendText(env, channel, from, p.caption, p.url);
+    th.msgs.push({ role: 'dana', text: pics.filter(p => p.url).map(p => p.caption).join('\n') || '[pictures failed]', ts: Date.now(), pics: pics.map(p => p.url || null) });
+    await saveThread(env, th);
   }
-  await sendText(env, channel, from, reply);
-  return { reply, picks: th.picks && link ? th.picks : null, link, handoff: !!(ans && ans.handoff), notes: th.notes, model: ans && ans._model, tries: ans && ans._tries };
+  return { reply, picks: th.picks && link ? th.picks : null, link, pictures: th.msgs[th.msgs.length - 1].pics || null, handoff: !!(ans && ans.handoff), notes: th.notes, model: ans && ans._model, tries: ans && ans._tries };
 }
 
 function mergeNotes(old, add) {
@@ -239,11 +282,11 @@ async function getGuide(env) {
 }
 
 /* ---------------- the model ---------------- */
-async function askDana(env, th) {
+async function askDana(env, th, extra = '') {
   const guide = await getGuide(env);
   const notes = Object.entries(th.notes || {}).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('; ') || 'nothing yet';
   const lastPicks = (th.picks || []).map(p => { const o = optionById(p.id); return o ? `${o.family} ${TYPE_LABEL[o.type]} in ${o.color}` : p.id; }).join(', ');
-  const system = `${CORE}\n\n=== RULE BOOK ===\n${guide}\n\n=== FABRIC LIST (id · light · color hex · from price) ===\n${optionLines()}\n\n=== WHAT YOU KNOW ABOUT THIS CUSTOMER ===\n${notes}${lastPicks ? `\nYou already recommended: ${lastPicks}` : ''}${th.photo ? '\nThey have sent a window photo (the latest one is attached to the conversation).' : '\nNo photo yet.'}`;
+  const system = `${CORE}\n\n=== RULE BOOK ===\n${guide}\n\n=== FABRIC LIST (id · light · color hex · from price) ===\n${optionLines()}\n\n=== NOW ===\n${nowET()} (New York time)\n\n=== WHAT YOU KNOW ABOUT THIS CUSTOMER ===\n${notes}${lastPicks ? `\nYou already recommended: ${lastPicks}` : ''}${th.photo ? '\nThey have sent a window photo (the latest one is attached to the conversation).' : '\nNo photo yet.'}${extra ? `\n\n${extra}` : ''}`;
 
   // Conversation: user / assistant turns (Arieh's manual texts count as Dana's side).
   const msgs = [];
@@ -270,6 +313,33 @@ async function askDana(env, th) {
   }
   while (merged.length && merged[0].role !== 'user') merged.shift();
 
+  const first = await callModel(env, system, merged);
+  if (first && Array.isArray(first.price_check) && first.price_check.length) {
+    const lines = priceLines(first.price_check);
+    if (lines) {
+      const second = await callModel(env, `${system}\n\n=== EXACT PRICES (from our price table; quote these exactly, don't recompute) ===\n${lines}\nNow write your reply to the customer with these prices. Set "price_check" to null.`, merged);
+      if (second && second.reply) return { ...second, price_check: null, _priced: lines };
+    }
+  }
+  return first;
+}
+
+// Exact prices for the shades and sizes Dana asked about, one line each.
+export function priceLines(checks) {
+  const out = [];
+  for (const c of checks.slice(0, 12)) {
+    const o = optionById(c && c.id);
+    const w = Number(c && c.width), h = Number(c && c.height);
+    if (!o || !(w > 0) || !(h > 0)) continue;
+    const style = o.type === 'woven' ? 'roman' : o.type;
+    const q = quote({ style, family: o.family, width: w, height: h, lining: !!c.lining, liner: o.type === 'woven' ? (c.liner || '') : '' });
+    const name = `${o.family} ${TYPE_LABEL[o.type]} in ${o.color}, ${w}" x ${h}"${c.lining && o.type === 'roman' ? ', room-darkening lining' : ''}${o.type === 'woven' && c.liner ? `, ${c.liner === 'dark' ? 'blackout' : 'light-filtering'} liner` : ''}`;
+    out.push(q && q.price ? `${name}: ${money(q.price)}${q.estimate || o.type === 'zebra' ? ' (estimate; ' + ESTIMATE_NOTE + ')' : ''}` : `${name}: outside our instant sizes (12-96" wide, 12-120" high), a person quotes it: hand off`);
+  }
+  return out.length ? out.join('\n') + `\n(${PRICE_HOLD_NOTE})` : '';
+}
+
+async function callModel(env, system, merged) {
   const models = (env.DANA_MODEL || DEFAULT_DANA_MODEL).split(',').map(s => s.trim()).filter(Boolean);
   const tries = [];
   for (const model of models) {
@@ -287,8 +357,8 @@ async function askDana(env, th) {
       const j = await r.json();
       const text = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
       const parsed = parseObj(text);
-      if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
-        parsed.reply = parsed.reply.replace(/https?:\/\/\S+/g, '').replace(/\*\*/g, '').trim();
+      if (parsed && (parsed.skip === true || (Array.isArray(parsed.price_check) && parsed.price_check.length) || (typeof parsed.reply === 'string' && parsed.reply.trim()))) {
+        if (typeof parsed.reply === 'string') parsed.reply = parsed.reply.replace(/https?:\/\/\S+/g, '').replace(/\*\*/g, '').trim();
         return { ...parsed, _model: model, _tries: tries };
       }
       // Plain text answer: use it as the reply.
@@ -316,13 +386,26 @@ function typing(env, channel, to) {
     body: JSON.stringify({ number: to, from_number: env.SENDBLUE_NUMBER }),
   }).catch(() => {});
 }
-async function sendText(env, channel, to, text) {
+// A reply with blank lines goes out as separate short texts, like a person typing.
+export function splitBubbles(text) {
+  const parts = String(text || '').split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
+  if (parts.length <= 3) return parts;
+  return [...parts.slice(0, 2), parts.slice(2).join('\n\n')];
+}
+async function sendBubbles(env, channel, to, text) {
+  const parts = splitBubbles(text);
+  for (let i = 0; i < parts.length; i++) {
+    if (i) { typing(env, channel, to); await sleep(Math.min(2500, 600 + parts[i].length * 15)); }
+    await sendText(env, channel, to, parts[i]);
+  }
+}
+async function sendText(env, channel, to, text, mediaUrl) {
   if (channel === 'test') return { skipped: 'test' };
   if (channel === 'sendblue') {
     const r = await fetch('https://api.sendblue.com/api/send-message', {
       method: 'POST',
       headers: { 'sb-api-key-id': env.SENDBLUE_API_KEY_ID, 'sb-api-secret-key': env.SENDBLUE_API_SECRET, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ number: to, content: text, ...(env.SENDBLUE_NUMBER ? { from_number: env.SENDBLUE_NUMBER } : {}) }),
+      body: JSON.stringify({ number: to, ...(text ? { content: text } : {}), ...(mediaUrl ? { media_url: mediaUrl } : {}), ...(env.SENDBLUE_NUMBER ? { from_number: env.SENDBLUE_NUMBER } : {}) }),
     });
     if (!r.ok) console.log('sendblue send failed', r.status, (await r.text()).slice(0, 300));
     return { status: r.status };
@@ -384,4 +467,131 @@ export async function adminImage(request, env) {
   const img = await env.DANA_KV.getWithMetadata('img:' + id, 'arrayBuffer');
   if (!img.value) return json(404, { error: 'not_found' });
   return new Response(img.value, { headers: { 'Content-Type': (img.metadata && img.metadata.type) || 'image/jpeg', 'Cache-Control': 'private, max-age=3600' } });
+}
+
+/* ---------------- follow-ups ---------------- */
+// Customer went quiet after Dana's last text: one nudge after a day, a second two days later, then nothing.
+// Runs hourly (Cron Trigger in wrangler.toml). Only 9am-8pm New York time, Monday to Saturday (rule book hours).
+const DAY = 86400000;
+const FOLLOWUP_NOTE = `=== FOLLOW-UP ===
+The customer hasn't replied since your last text. Write ONE short, friendly follow-up text that picks up where you left off and refers to their room or what they were deciding. No pressure, no guilt, no "just checking in". Offer one easy next step (a question, swatches, or measuring help). If the conversation was already finished (they said no, bought elsewhere, said thanks/bye, or a person took over), reply with {"skip":true} instead.`;
+const FOLLOWUP_NOTE_2 = FOLLOWUP_NOTE + `\nThis is the last follow-up you will send, so make it easy to come back later ("whenever you're ready").`;
+
+function nowET(d = new Date()) {
+  return d.toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+function inTextingHours(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', hour12: false }).formatToParts(d).map(x => [x.type, x.value]));
+  const h = Number(p.hour) % 24;
+  return p.weekday !== 'Sun' && h >= 9 && h < 20;
+}
+function followUpDue(th, now) {
+  if (th.stopped || th.paused || th.flagged) return null;
+  const out = th.msgs.filter(m => m.role !== 'user'), inn = th.msgs.filter(m => m.role === 'user');
+  if (!out.length || !inn.length) return null;
+  const lastOut = out[out.length - 1].ts, lastIn = inn[inn.length - 1].ts;
+  if (lastIn > lastOut) return null; // we owe them a reply, not a nudge
+  const n = th.followups || 0;
+  if (n === 0 && now - lastOut >= DAY) return 1;
+  if (n === 1 && now - (th.lastFollowup || lastOut) >= 2 * DAY) return 2;
+  return null;
+}
+async function followUp(env, th, force = false) {
+  const which = force ? Math.min(2, (th.followups || 0) + 1) : followUpDue(th, Date.now());
+  if (!which) return { skipped: 'not_due' };
+  const ans = await askDana(env, th, which === 2 ? FOLLOWUP_NOTE_2 : FOLLOWUP_NOTE);
+  th.followups = which; th.lastFollowup = Date.now();
+  if (!ans || ans.skip || !ans.reply) { th.followups = 2; await saveThread(env, th); return { skipped: 'finished' }; }
+  th.msgs.push({ role: 'dana', text: ans.reply, ts: Date.now(), model: ans._model, followup: which });
+  await saveThread(env, th);
+  if (th.channel && th.channel !== 'test') await sendText(env, th.channel, th.num, ans.reply);
+  return { followup: which, reply: ans.reply };
+}
+export async function runFollowups(env) {
+  if (!env.DANA_KV || !inTextingHours()) return { skipped: 'hours' };
+  const idx = (await env.DANA_KV.get('threads', 'json')) || {};
+  const now = Date.now(), done = [];
+  for (const num of Object.keys(idx)) {
+    if (num.startsWith('test:')) continue;
+    const th = await loadThread(env, num);
+    if (!followUpDue(th, now)) continue;
+    done.push({ num, ...(await followUp(env, th)) });
+    if (done.length >= 20) break; // stay well inside one run
+  }
+  return { done };
+}
+
+/* ---------------- pictures of the picks ---------------- */
+// For each pick: the image model takes the customer's photo plus the fabric swatch, clears the old window treatment
+// and loose clutter, and hangs the new shade. Saved as a JPEG in KV and texted as a picture.
+const DEFAULT_RENDER_MODEL = 'google/gemini-3.1-flash-image,google/gemini-3.1-flash-lite-image';
+const RENDER_TIMEOUT_MS = 22000;
+const SLOT_WORDS = ['Best fit', 'Different light', 'Wildcard'];
+const TYPE_LOOK = {
+  roller: 'a custom roller shade: a flat panel of fabric hanging from a slim cassette at the top of the window frame, with a thin bottom bar',
+  roman: 'a custom Roman shade with soft, even horizontal folds that stack at the top',
+  woven: 'a custom woven wood shade (natural woven grasses/reeds) with a classic flat fold, made like a Roman shade',
+  zebra: 'a custom zebra (dual) shade: alternating horizontal bands of opaque fabric and sheer mesh',
+};
+function lightLook(o) {
+  if (o.light === 'blackout') return 'It is a blackout fabric: no daylight passes through the fabric; light only shows at the edges.';
+  if (o.light === 'sheer') return 'It is sheer: the view outside stays softly visible through it.';
+  if (o.light === 'screen') return 'It is a solar screen: it cuts glare and you can faintly see the view through it.';
+  if (o.type === 'woven') return 'It has no liner, so daylight filters warmly through the gaps in the weave.';
+  return 'It is light filtering: daylight glows softly through the fabric, but you cannot see through it.';
+}
+async function renderPicks(env, helpers, photo, picks, origin) {
+  const room = await photoDataUrl(env, photo.id);
+  if (!room) return [];
+  const site = (env.SITE_URL || 'https://helloshade.co').replace(/\/+$/, '');
+  const jobs = picks.slice(0, 3).map(async (o, i) => {
+    const caption = `${SLOT_WORDS[i] || 'Option ' + (i + 1)}: ${o.family} ${TYPE_LABEL[o.type]}`;
+    try {
+      const swatch = o.swatch ? `${site}/swatches/${o.swatch}.webp` : null;
+      const prompt = `Edit the first photo (a customer's room) so it shows their window with a new shade, as a realistic interior photo.
+1. Remove whatever is on the window now (old shades, blinds, curtains, rods), rebuilding the window, trim and wall behind it exactly as they would look. Remove small loose clutter (bottles, papers, cables, clothes).
+2. Install ${TYPE_LOOK[o.type] || 'a custom window shade'}, mounted inside the window frame, lowered about two-thirds of the way down so the bottom of the window still shows.
+3. The fabric is the one in the second photo${swatch ? '' : ''}: color about ${o.hex}, same texture and pattern, at a realistic scale. ${lightLook(o)}
+Keep everything else exactly the same: wall color, trim, window shape and grilles, floor, furniture, decor, bedding, camera angle and framing. Do not add anything else. Photorealistic, natural daylight, no text.`;
+      const content = [{ type: 'image_url', image_url: { url: room } }];
+      if (swatch) content.push({ type: 'image_url', image_url: { url: swatch } });
+      content.push({ type: 'text', text: prompt });
+      const url = await renderImage(env, content);
+      if (!url) return { caption, url: null };
+      let bytes = Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0));
+      if (env.IMAGES) {
+        try {
+          const out = await env.IMAGES.input(new Blob([bytes]).stream()).transform({ width: 1280, height: 1280, fit: 'scale-down' }).output({ format: 'image/jpeg', quality: 82 });
+          bytes = new Uint8Array(await out.response().arrayBuffer());
+        } catch {}
+      }
+      const id = rid(12);
+      await env.DANA_KV.put('media:' + id, bytes, { expirationTtl: 90 * 86400 });
+      return { caption, url: `${origin}/dana/media/${id}.jpg` };
+    } catch (e) {
+      return { caption, url: null, error: String(e && e.message || e) };
+    }
+  });
+  return Promise.all(jobs);
+}
+async function renderImage(env, content) {
+  const models = (env.RENDER_MODEL || DEFAULT_RENDER_MODEL).split(',').map(s => s.trim()).filter(Boolean);
+  for (const model of models) {
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), RENDER_TIMEOUT_MS);
+    try {
+      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST', signal: ctrl.signal,
+        headers: { 'Authorization': 'Bearer ' + env.OPENROUTER_API_KEY, 'Content-Type': 'application/json', 'HTTP-Referer': 'https://helloshade.co', 'X-Title': 'Hello Shade picks render' },
+        body: JSON.stringify({ model, modalities: ['image', 'text'], messages: [{ role: 'user', content }] }),
+      });
+      if (!r.ok) { console.log('render', model, r.status, (await r.text()).slice(0, 200)); continue; }
+      const j = await r.json();
+      const m = j.choices && j.choices[0] && j.choices[0].message;
+      const url = m && m.images && m.images[0] && m.images[0].image_url && m.images[0].image_url.url;
+      if (url && /^data:image\//.test(url)) return url;
+    } catch (e) {
+      console.log('render', model, e && e.name);
+    } finally { clearTimeout(timer); }
+  }
+  return null;
 }
