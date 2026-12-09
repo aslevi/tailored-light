@@ -334,6 +334,12 @@ export function priceLines(checks) {
     const w = Number(c && c.width), h = Number(c && c.height);
     if (!o || !(w > 0) || !(h > 0)) continue;
     const style = o.type === 'woven' ? 'roman' : o.type;
+    // Wider than our widest single shade: split into equal side-by-side shades.
+    if (w > 96 && h <= 120) {
+      const k = Math.ceil(w / 96), each = Math.floor((w / k) * 8) / 8;
+      const qe = quote({ style, family: o.family, width: each, height: h, lining: !!c.lining, liner: o.type === 'woven' ? (c.liner || '') : '' });
+      if (qe && qe.price) { out.push(`${o.family} ${TYPE_LABEL[o.type]} in ${o.color}, ${w}" x ${h}" opening = ${k} shades of ${each}" x ${h}" side by side: ${money(qe.price)} each, ${money(qe.price * k)} total${o.type === 'zebra' ? ' (estimate)' : ''}. A person confirms the split before ordering.`); continue; }
+    }
     const q = quote({ style, family: o.family, width: w, height: h, lining: !!c.lining, liner: o.type === 'woven' ? (c.liner || '') : '' });
     const name = `${o.family} ${TYPE_LABEL[o.type]} in ${o.color}, ${w}" x ${h}"${c.lining && o.type === 'roman' ? ', room-darkening lining' : ''}${o.type === 'woven' && c.liner ? `, ${c.liner === 'dark' ? 'blackout' : 'light-filtering'} liner` : ''}`;
     out.push(q && q.price ? `${name}: ${money(q.price)}${q.estimate || o.type === 'zebra' ? ' (estimate; ' + ESTIMATE_NOTE + ')' : ''}` : `${name}: outside our instant sizes (12-96" wide, 12-120" high), a person quotes it: hand off`);
