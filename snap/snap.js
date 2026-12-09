@@ -13,10 +13,12 @@ import { money, ESTIMATE_NOTE } from '../flow/pricing.js';
 
 // /snap/ uses the Worker even while Try on your window doesn't (DETECT_URL there stays '').
 const BASE = (CFG_DETECT || WORKER_URL || '').replace(/\/+$/, '');
-// The AI "tidy up" of the room changed too much (wall colors, bedding), so it's off: customers see their real room.
-// ?tidy=1 turns it back on for testing.
-const TIDY = new URLSearchParams(location.search).get('tidy') === '1';
-const DETECT_URL = BASE, RESTYLE_URL = BASE && TIDY ? BASE + '/restyle' : '', PICKS_URL = BASE ? BASE + '/picks' : '';
+// Room cleanup is a minimal "tidy" of the customer's real photo (/tidy): the old shade and loose clutter go, nothing else
+// changes, and sameRoom() below throws the AI version out if the walls or furniture changed anyway. ?tidy=0 turns it off.
+// The old full "restyle" (new paint, new furniture) is no longer used here.
+const TIDY = new URLSearchParams(location.search).get('tidy') !== '0';
+const DETECT_URL = BASE, RESTYLE_URL = '', TIDY_URL = BASE && TIDY ? BASE + '/tidy' : '', PICKS_URL = BASE ? BASE + '/picks' : '';
+const TIDY_TIMEOUT_MS = 90000;
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const slug = s => s.toLowerCase().replace(/&/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -179,6 +181,60 @@ const iou = (a, b) => {
 };
 const bbox = q => [Math.min(...q.map(p => p[0])), Math.min(...q.map(p => p[1])), Math.max(...q.map(p => p[0])), Math.max(...q.map(p => p[1]))];
 
+// Tidy the photo view (remove the old shade and clutter). Falls back to the untouched view on any failure or if the AI
+// changed the room.
+async function tidyRoom(view) {
+  if (!TIDY_URL) return view;
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), TIDY_TIMEOUT_MS);
+  try {
+    const send = scaled(view.canvas, 1280);
+    const r = await fetch(TIDY_URL, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: await toBlob(send, 0.85), signal: ctrl.signal });
+    if (!r.ok) throw new Error('tidy ' + r.status);
+    const j = await r.json(), img = await loadImg(j.image);
+    const W = view.canvas.width, H = view.canvas.height;
+    const out = document.createElement('canvas'); out.width = W; out.height = H;
+    out.getContext('2d').drawImage(img, 0, 0, W, H);
+    // The window should not have moved; use the AI's corners only if they agree with ours.
+    let win = view.win, score = 0.55;
+    for (const w of (Array.isArray(j.windows) ? j.windows : [])) {
+      if (!validQuad(w.corners)) continue;
+      const b = bbox(w.corners.map(([x, y]) => [x * W, y * H]));
+      const sc = iou(b, view.win);
+      if (sc > score) { score = sc; win = b; }
+    }
+    const check = sameRoom(view.canvas, out, view.win);
+    console.info('[snap] tidy check', check);
+    if (!check.ok) return { ...view, tidyRejected: check };
+    return { canvas: out, win, plate: view.plate, tidy: true };
+  } catch (e) {
+    console.info('[snap] tidy skipped', String(e && e.message || e));
+    return view;
+  } finally { clearTimeout(timer); }
+}
+// Did the AI keep the room? Compare both images on a coarse grid, outside the window area (where the old shade and
+// the view live). Clutter removal changes a few cells; a repaint or swapped furniture changes many.
+function sameRoom(a, b, win) {
+  const GW = 48, GH = 36;
+  const grid = src => { const c = document.createElement('canvas'); c.width = GW; c.height = GH; const x = c.getContext('2d'); x.drawImage(src, 0, 0, GW, GH); return x.getImageData(0, 0, GW, GH).data; };
+  const A = grid(a), B = grid(b), W = a.width, H = a.height;
+  const [x0, y0, x1, y1] = win, padX = (x1 - x0) * 0.12, padTop = (y1 - y0) * 0.9, padBot = (y1 - y0) * 0.1;
+  const tone = [], hue = [];
+  for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
+    const px = (gx + 0.5) / GW * W, py = (gy + 0.5) / GH * H;
+    if (px > x0 - padX && px < x1 + padX && py > y0 - padTop && py < y1 + padBot) continue; // window + old shade area
+    const i = (gy * GW + gx) * 4;
+    const la = A[i] + A[i + 1] + A[i + 2] + 1, lb = B[i] + B[i + 1] + B[i + 2] + 1;
+    tone.push(Math.abs(la - lb) / 3);
+    // Color with brightness divided out: exposure tweaks barely move it, a new paint color moves it a lot.
+    hue.push((Math.abs(A[i] / la - B[i] / lb) + Math.abs(A[i + 1] / la - B[i + 1] / lb) + Math.abs(A[i + 2] / la - B[i + 2] / lb)) * 255);
+  }
+  if (tone.length < 50) return { ok: true, cells: tone.length };
+  const q = (arr, f) => [...arr].sort((m, n) => m - n)[Math.floor(arr.length * f)];
+  const r = { tone: Math.round(q(tone, 0.5)), toneP80: Math.round(q(tone, 0.8)), hue: Math.round(q(hue, 0.5)), hueP80: Math.round(q(hue, 0.8)), cells: tone.length };
+  r.ok = r.tone < 24 && r.toneP80 < 45 && r.hue < 14 && r.hueP80 < 28;
+  return r;
+}
+
 // Restyle the straightened room; image models move the window a little, so square it up again. Falls back to `base`.
 async function restyleRoom(base) {
   if (!RESTYLE_URL) return base;
@@ -224,12 +280,10 @@ async function makeRoom() {
   try {
     await sleep(30); // let the screen paint before the warp
     const base = buildPlate(state.photo, state.corners);
-    paintWorking(base.canvas);
+    paintWorking(photoView(state.photo, state.corners).canvas);
     step('room', 'on'); step('picks', 'on');
     const t0 = Date.now();
-    const roomP = (RESTYLE_URL ? restyleRoom(base) : Promise.resolve(null)).then(out => {
-      const view = out && out !== base ? out : { ...photoView(state.photo, state.corners), plate: base };
-      if (!view.plate) view.plate = out;
+    const roomP = tidyRoom({ ...photoView(state.photo, state.corners), plate: base }).then(view => {
       step('room', 'ok'); paintWorking(view.canvas); return view;
     });
     const picksP = getPicks(base).then(p => { step('picks', 'ok'); return p; });
@@ -369,11 +423,10 @@ async function fromDana(token) {
     state.photo = toCanvas(img); state.sample = false;
     state.corners = validQuad(v.corners) ? v.corners : DEFAULT_CORNERS.map(p => p.slice());
     const base = buildPlate(state.photo, state.corners);
-    paintWorking(base.canvas);
+    paintWorking(photoView(state.photo, state.corners).canvas);
     step('picks', 'ok'); step('room', 'on');
     const t0 = Date.now();
-    const restyled = RESTYLE_URL ? await restyleRoom(base) : null;
-    state.room = restyled && restyled !== base ? { ...restyled, plate: restyled } : { ...photoView(state.photo, state.corners), plate: base };
+    state.room = await tidyRoom({ ...photoView(state.photo, state.corners), plate: base });
     step('room', 'ok'); paintWorking(state.room.canvas);
     const n = normalizePicks({ room: v.room, picks: v.picks });
     state.picks = n.picks; state.room_type = n.room;

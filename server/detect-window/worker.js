@@ -9,6 +9,9 @@
 //   again in the result, because image models move things a little.
 //   200 {"image":"data:image/...;base64,...","windows":[...same as above...],"floor":0.82|null,"ms":21000}
 //
+// POST /tidy  (raw JPEG, <= 1.5 MB) like /restyle, but a minimal edit of the real photo: removes the existing window
+//   treatment and loose clutter, changes nothing else. 4:3 in, 4:3 out. Same response as /restyle.
+//
 // POST /picks  (raw JPEG, a small copy of the customer's straightened room, <= 300 KB)
 //   Dana picks 3 shades for this room from our catalog (flow/pick-options.js), each with a one-line reason.
 //   200 {"room":"bedroom","picks":[{"id":"roller|Flax|Cream","reason":"..."}, ...], "fallback":false, "ms":3200}
@@ -62,6 +65,20 @@ const RESTYLE_PROMPT = "This is a customer's photo of their room, already straig
   'continuation of the room. Remove clutter (laundry, cables, mess) and tidy the room; you may add a few tasteful pieces ' +
   'of furniture, a rug, a plant and a soft fresh wall color, keeping it believable for this home. Keep some floor visible ' +
   'below the window. A bright, warm, sunny day outside, with soft daylight filling the room. Photorealistic, no text, no people.';
+// "Tidy" (used by /snap/ and Dana's links): a minimal edit of the customer's real photo. The window treatment goes
+// (customers often text because theirs is broken), loose clutter goes, nothing else changes.
+const TIDY_PROMPT = "Edit this photo of a customer's room as little as possible. It will be used to preview new window shades, " +
+  'so it must still look exactly like their room.\n' +
+  'DO:\n' +
+  '1. Remove every existing window treatment: shades, blinds, curtains, drapes, valances, rods and brackets, including ' +
+  'broken or crooked ones. Rebuild what was behind them so it matches what is visible: the same window glass and grilles, ' +
+  'the same trim and casing, the same wall paint. The window must end up completely bare.\n' +
+  '2. Remove small loose clutter: bottles, cups, papers, cables, chargers, clothes, bags, hats. Smooth messy bedding a little.\n' +
+  '3. Slightly even out the exposure so the room looks naturally lit.\n' +
+  'DO NOT CHANGE: the wall color or paint, the trim, the flooring, rugs, the ceiling, any furniture (keep every piece ' +
+  'exactly as it is: same type, size, color, position), artwork and decor, the bedding pattern and colors, the window ' +
+  "size, shape and position, the view outside, the camera angle, the framing and the crop. Do not add anything. " +
+  'Same composition, same aspect ratio. Photorealistic, no text.';
 const FLOOR_ASK = ' Also add "floor": the y coordinate (same scale) of the line where the back wall meets the floor, ' +
   'directly below the window, or null if the floor is not visible.';
 
@@ -109,7 +126,7 @@ export default {
     if (!env.OPENROUTER_API_KEY) return reply(500, { error: 'not_configured' });
 
     const path = new URL(request.url).pathname.replace(/\/+$/, '');
-    const restyle = path === '/restyle', picks = path === '/picks';
+    const tidy = path === '/tidy', restyle = path === '/restyle' || tidy, picks = path === '/picks';
     const limit = restyle ? RESTYLE_MAX_BYTES : MAX_BYTES;
     const type = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     if (type !== 'image/jpeg') return reply(415, { error: 'send_image_jpeg' });
@@ -140,7 +157,7 @@ export default {
         const { success } = await env.RESTYLE_LIMITER.limit({ key: ip });
         if (!success) return reply(429, { error: 'slow_down' });
       }
-      const img = await restyleImage('data:image/jpeg;base64,' + toBase64(bytes), env);
+      const img = await restyleImage('data:image/jpeg;base64,' + toBase64(bytes), env, tidy);
       if (img.error) return reply(img.status, { error: img.error });
       const found = await detect(img.url, env, true);
       // The picture is still useful without corners (the page falls back to where it placed the window).
@@ -269,16 +286,16 @@ export function parseJsonObject(text) {
 }
 
 // Image model via OpenRouter: returns {url: data URL} or {error, status}.
-async function restyleImage(dataUrl, env) {
+async function restyleImage(dataUrl, env, tidy = false) {
   const models = (env.RESTYLE_MODEL || DEFAULT_RESTYLE_MODEL).split(',').map(s => s.trim()).filter(Boolean);
   let last = { error: 'not_configured', status: 500 };
   for (const model of models) {
-    last = await restyleWith(model, dataUrl, env);
+    last = await restyleWith(model, dataUrl, env, tidy);
     if (last.url || last.error === 'upstream_timeout') return last;
   }
   return last;
 }
-async function restyleWith(model, dataUrl, env) {
+async function restyleWith(model, dataUrl, env, tidy = false) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), RESTYLE_TIMEOUT_MS);
   try {
@@ -294,10 +311,10 @@ async function restyleWith(model, dataUrl, env) {
       body: JSON.stringify({
         model,
         modalities: ['image', 'text'],
-        image_config: { aspect_ratio: '3:2' },
+        image_config: { aspect_ratio: tidy ? '4:3' : '3:2' },
         messages: [{ role: 'user', content: [
           { type: 'image_url', image_url: { url: dataUrl } },
-          { type: 'text', text: RESTYLE_PROMPT },
+          { type: 'text', text: tidy ? TIDY_PROMPT : RESTYLE_PROMPT },
         ] }],
       }),
     });
