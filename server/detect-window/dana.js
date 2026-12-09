@@ -13,13 +13,14 @@
 //   GET  /dana/view?t=TOKEN          Photo + window corners + picks for the /snap/ page (CORS: ALLOWED_ORIGINS).
 //   GET  /dana/img/ID?t=TOKEN        A stored customer photo.
 //
-// Env: OPENROUTER_API_KEY, DANA_KEY, SENDBLUE_API_KEY_ID, SENDBLUE_API_SECRET (secrets);
+// Env: OPENROUTER_API_KEY, DANA_KEY, SENDBLUE_API_KEY_ID, SENDBLUE_API_SECRET (secrets); IMAGES (Cloudflare Images binding);
 //      SENDBLUE_NUMBER, GUIDE_URL, SITE_URL, DANA_MODEL (vars); DANA_KV (KV binding).
 import { optionLines, normalizePicks, optionById, TYPE_LABEL } from '../../flow/pick-options.js';
 
 const DEFAULT_DANA_MODEL = 'anthropic/claude-sonnet-5.5,anthropic/claude-haiku-5.5,google/gemma-4-26b-a4b-it';
 const MAX_HISTORY = 40;            // messages kept per thread
-const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;   // after conversion
+const MAX_RAW_BYTES = 20 * 1024 * 1024;    // Cloudflare Images input limit
 const MODEL_TIMEOUT_MS = 45000;
 const GUIDE_TTL_MS = 60000;
 const VISION_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -166,7 +167,21 @@ async function storePhoto(env, helpers, imageUrl) {
   const r = await fetch(imageUrl);
   if (!r.ok) throw new Error('fetch ' + r.status);
   let type = (r.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
-  const buf = await r.arrayBuffer();
+  let buf = await r.arrayBuffer();
+  if (buf.byteLength > MAX_RAW_BYTES) throw new Error('too_large');
+  // iPhone photos arrive as HEIC, which the AI models can't read. Cloudflare Images (IMAGES binding) converts any
+  // photo to a JPEG at most 1600 px wide, which also keeps storage and AI costs down.
+  if (env.IMAGES) {
+    try {
+      const out = await env.IMAGES.input(new Blob([buf]).stream())
+        .transform({ width: 1600, height: 1600, fit: 'scale-down' })
+        .output({ format: 'image/jpeg', quality: 85 });
+      buf = await out.response().arrayBuffer();
+      type = 'image/jpeg';
+    } catch (e) {
+      console.log('image convert failed', String(e && e.message || e));
+    }
+  }
   if (buf.byteLength > MAX_IMAGE_BYTES) throw new Error('too_large');
   const b = new Uint8Array(buf);
   // Trust the bytes over the header.

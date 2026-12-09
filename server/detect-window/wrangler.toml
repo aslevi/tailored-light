@@ -40,3 +40,7 @@ namespace_id = "1101"
 [[kv_namespaces]]
 binding = "DANA_KV"
 id = "5d73c2fe4bd34c92a7b845be53c99731"
+
+# Cloudflare Images: converts customers' iPhone photos (HEIC) to JPEG for Dana. Free plan includes 5,000 a month.
+[images]
+binding = "IMAGES"
