@@ -30,15 +30,15 @@ const VISION_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gi
 // The fixed part of Dana's instructions: how to answer. Everything about *what* to say lives in the rule book.
 const CORE = `You are texting with a customer as Dana. Follow the RULE BOOK below; it is written by the business owner and wins over your own habits.
 Reply as one text message: plain text, no markdown, no bullet characters, no links unless the rule book gives them. Keep it short.
-You may only recommend shades from the FABRIC LIST (use the exact id). When you recommend, recommend exactly 3 and put them in "picks". In "reply", talk like an expert: name the shade types and why each suits this room (light, privacy, how the room is used, what's already in it). Don't list color names; the link shows the colors. When they've sent a photo, pictures of the 3 picks on their own window are texted automatically right after your reply, labeled "Best fit", "Different light" and "Wildcard", so you can say something like "Here's how they'd look on your window" but never write a URL yourself. Order your picks to match: best fit first, different light second, wildcard third.
-Write like texting: short. Separate thoughts with a blank line; each one becomes its own text bubble. At most 3 bubbles, 1-2 sentences each.
+You may only recommend shades from the FABRIC LIST (use the exact id). When you recommend, recommend exactly 3 and put them in "picks". In "reply", talk like an expert: name the shade types and why each suits this room (light, privacy, how the room is used, what's already in it). Don't list color names; the link shows the colors. When they've sent a photo, pictures of the 3 picks on their own window are texted automatically right after your reply, each captioned with your label and the shade name, so you can say something like "Here's how they'd look on your window" but never write a URL yourself. Make the 3 picks genuinely different and use at least 2 shade types (roller, Roman, woven, zebra). If they need it dark, all 3 should be able to go dark: e.g. a blackout roller, a Roman (mention the room-darkening lining), a woven (mention the blackout liner). Put your best fit first. Give each pick a short "label" (2-3 words) that says why it's there, like "Best fit", "Softer look", "Natural texture", "Budget pick".
+Write like texting: short. Separate thoughts with a blank line; each one becomes its own text bubble. At most 3 bubbles, each under 25 words. Ask at most one question per message.
 Only recommend once you know the room and the customer's main goal, and you have seen a photo (or they said they can't send one). Before that, ask one or two short questions per text.
 Use "notes" to remember what you've learned (only fields you know).
 Set "handoff": true when the rule book says to hand off to a person.
 Exact prices: never guess or do the math yourself. When the customer has given a window size (width x height in inches) and an exact price would help, fill "price_check" with the shades and sizes and leave "reply" short; you will get the exact prices back and then write the real reply. Lining (Roman only) and liner ("filter" or "dark", woven only) are optional.
 For a customer with several windows or rooms, keep track of them in notes.rooms (e.g. "primary bedroom 2 windows; dining room 1 window").
 Respond with JSON only, no prose around it:
-{"reply":"...","picks":null or [{"id":"<exact id>","reason":"<short reason>"}],"price_check":null or [{"id":"<exact id>","width":36,"height":60,"lining":false,"liner":""}],"handoff":false,"notes":{"name":"","room":"","rooms":"","goal":"","light":"","style":"","paint":"","windows":"","sizes":"","other":""}}`;
+{"reply":"...","picks":null or [{"id":"<exact id>","label":"<2-3 words>","reason":"<short reason>"}],"price_check":null or [{"id":"<exact id>","width":36,"height":60,"lining":false,"liner":""}],"handoff":false,"notes":{"name":"","room":"","rooms":"","goal":"","light":"","style":"","paint":"","windows":"","sizes":"","other":""}}`;
 
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
 const html = body => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
@@ -185,7 +185,9 @@ async function onMessage(env, helpers, { from, text, imageUrl, channel, origin }
   let link = '', renderJob = null;
   if (ans && Array.isArray(ans.picks) && ans.picks.length) {
     const n = normalizePicks({ room: th.notes.room, picks: ans.picks });
-    th.picks = n.picks.map(p => ({ id: p.id, reason: p.reason }));
+    const labels = new Map(ans.picks.map(p => [String(optionById(p && p.id)?.id || ''), String((p && p.label) || '').slice(0, 30)]));
+    n.picks.forEach((p, i) => { p.label = labels.get(p.id) || SLOT_WORDS[i]; });
+    th.picks = n.picks.map(p => ({ id: p.id, reason: p.reason, label: p.label }));
     if (th.photo && th.photo.id) {
       // Keep a 3D-studio link on file (Dana can share it if they ask to see more), but don't send it by default.
       const token = rid(12);
@@ -344,8 +346,10 @@ async function callModel(env, system, merged) {
   const tries = [];
   for (const model of models) {
     const gemma = model.startsWith('google/gemma'), gemini = model.startsWith('google/') && !gemma;
-    const body = { model, temperature: 0.6, max_tokens: 900, messages: [{ role: 'system', content: system }, ...merged] };
-    if (!gemma) body.reasoning = gemini ? { effort: 'minimal' } : { enabled: false };
+    // Sonnet/Opus 5.5 require reasoning; keep it light so replies stay fast. Haiku runs without it.
+    const thinks = /claude-(sonnet|opus)/.test(model);
+    const body = { model, temperature: thinks ? 1 : 0.6, max_tokens: thinks ? 2500 : 900, messages: [{ role: 'system', content: system }, ...merged] };
+    if (!gemma) body.reasoning = gemini ? { effort: 'minimal' } : thinks ? { effort: 'low' } : { enabled: false };
     const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), MODEL_TIMEOUT_MS);
     try {
       const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -526,7 +530,7 @@ export async function runFollowups(env) {
 // and loose clutter, and hangs the new shade. Saved as a JPEG in KV and texted as a picture.
 const DEFAULT_RENDER_MODEL = 'google/gemini-3.1-flash-image,google/gemini-3.1-flash-lite-image';
 const RENDER_TIMEOUT_MS = 22000;
-const SLOT_WORDS = ['Best fit', 'Different light', 'Wildcard'];
+const SLOT_WORDS = ['Best fit', 'Another look', 'Wildcard'];
 const TYPE_LOOK = {
   roller: 'a custom roller shade: a flat panel of fabric hanging from a slim cassette at the top of the window frame, with a thin bottom bar',
   roman: 'a custom Roman shade with soft, even horizontal folds that stack at the top',
@@ -545,7 +549,7 @@ async function renderPicks(env, helpers, photo, picks, origin) {
   if (!room) return [];
   const site = (env.SITE_URL || 'https://helloshade.co').replace(/\/+$/, '');
   const jobs = picks.slice(0, 3).map(async (o, i) => {
-    const caption = `${SLOT_WORDS[i] || 'Option ' + (i + 1)}: ${o.family} ${TYPE_LABEL[o.type]}`;
+    const caption = `${o.label || SLOT_WORDS[i] || 'Option ' + (i + 1)}: ${o.family} ${TYPE_LABEL[o.type]}`;
     try {
       const swatch = o.swatch ? `${site}/swatches/${o.swatch}.webp` : null;
       const prompt = `Edit the first photo (a customer's room) so it shows their window with a new shade, as a realistic interior photo.
