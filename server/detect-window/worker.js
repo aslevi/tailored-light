@@ -10,7 +10,8 @@
 //   200 {"image":"data:image/...;base64,...","windows":[...same as above...],"floor":0.82|null,"ms":21000}
 //
 // POST /tidy  (raw JPEG, <= 1.5 MB) like /restyle, but a minimal edit of the real photo: removes the existing window
-//   treatment and loose clutter, changes nothing else. 4:3 in, 4:3 out. Same response as /restyle.
+//   treatment and loose clutter, repaints stretched edges, changes nothing else. Send the 3:2 room plate.
+//   Same response as /restyle.
 //
 // POST /picks  (raw JPEG, a small copy of the customer's straightened room, <= 300 KB)
 //   Dana picks 3 shades for this room from our catalog (flow/pick-options.js), each with a one-line reason.
@@ -75,6 +76,8 @@ const TIDY_PROMPT = "Edit this photo of a customer's room as little as possible.
   'the same trim and casing, the same wall paint. The window must end up completely bare.\n' +
   '2. Remove small loose clutter: bottles, cups, papers, cables, chargers, clothes, bags, hats. Smooth messy bedding a little.\n' +
   '3. Slightly even out the exposure so the room looks naturally lit.\n' +
+  '4. The photo was straightened, so some areas near the edges may be stretched or smeared. Repaint only those areas as a ' +
+  'natural continuation of the same walls, floor, ceiling and furniture that are visible.\n' +
   'DO NOT CHANGE: the wall color or paint, the trim, the flooring, rugs, the ceiling, any furniture (keep every piece ' +
   'exactly as it is: same type, size, color, position), artwork and decor, the bedding pattern and colors, the window ' +
   "size, shape and position, the view outside, the camera angle, the framing and the crop. Do not add anything. " +
@@ -311,7 +314,7 @@ async function restyleWith(model, dataUrl, env, tidy = false) {
       body: JSON.stringify({
         model,
         modalities: ['image', 'text'],
-        image_config: { aspect_ratio: tidy ? '4:3' : '3:2' },
+        image_config: { aspect_ratio: '3:2' },
         messages: [{ role: 'user', content: [
           { type: 'image_url', image_url: { url: dataUrl } },
           { type: 'text', text: tidy ? TIDY_PROMPT : RESTYLE_PROMPT },

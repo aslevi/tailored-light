@@ -80,3 +80,21 @@ export function buildPlate(photo, cornersFrac, aspect) {
   const win = placeWindow(quad, w, h, aspect);
   return { canvas: warpToPlate(photo, quad, win), win };
 }
+
+// Which parts of the plate came from the real photo (1) and which were smeared in from its edge (0), on a gw × gh grid.
+// Used to compare an AI-tidied plate against the original only where the original is real.
+export function plateCoverage(photo, cornersFrac, win, gw = 48, gh = 32) {
+  const w = photo.width || photo.naturalWidth, h = photo.height || photo.naturalHeight;
+  const quad = cornersFrac.map(([x, y]) => [x * w, y * h]);
+  const m = plateToPhoto(quad, win), out = new Uint8Array(gw * gh);
+  for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+    let ok = 1;
+    // A cell counts as real only if its corners and center all land inside the photo.
+    for (const [fx, fy] of [[0.05, 0.05], [0.95, 0.05], [0.5, 0.5], [0.05, 0.95], [0.95, 0.95]]) {
+      const [u, v] = apply(m, (gx + fx) / gw * PLATE_W, (gy + fy) / gh * PLATE_H);
+      if (!(u >= 0 && v >= 0 && u < w && v < h)) { ok = 0; break; }
+    }
+    out[gy * gw + gx] = ok;
+  }
+  return out;
+}

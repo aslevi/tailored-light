@@ -5,7 +5,7 @@
 // 4. We draw each pick on their room. They swipe, pick one, then get swatches of all 3 (testing stub for now) or buy.
 // With no Worker deployed, everything still works: manual dots, their photo as is, and the fallback picks.
 import { DETECT_URL as CFG_DETECT, WORKER_URL, DANA_SMS, smsHref } from '../flow/config.js';
-import { buildPlate, warpToPlate, PLATE_W, PLATE_H } from '../flow/room-plate.js';
+import { buildPlate, warpToPlate, plateCoverage, PLATE_W, PLATE_H } from '../flow/room-plate.js';
 import { saveMyRoom } from '../flow/my-room.js';
 import { optionById, normalizePicks, fallbackPicks, TYPE_LABEL, LIGHT_LABEL } from '../flow/pick-options.js';
 import { loadTile, composeRoom } from '../flow/shade-draw.js';
@@ -181,40 +181,40 @@ const iou = (a, b) => {
 };
 const bbox = q => [Math.min(...q.map(p => p[0])), Math.min(...q.map(p => p[1])), Math.max(...q.map(p => p[0])), Math.max(...q.map(p => p[1]))];
 
-// Tidy the photo view (remove the old shade and clutter). Falls back to the untouched view on any failure or if the AI
-// changed the room.
-async function tidyRoom(view) {
-  if (!TIDY_URL) return view;
+// Tidy the centered room plate: the AI removes the old shade and clutter and repaints the stretched edges. Falls back
+// to the untouched plate on any failure, or if the AI changed the room (sameRoom, real-photo areas only).
+async function tidyPlate(base) {
+  if (!TIDY_URL) return base;
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), TIDY_TIMEOUT_MS);
   try {
-    const send = scaled(view.canvas, 1280);
-    const r = await fetch(TIDY_URL, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: await toBlob(send, 0.85), signal: ctrl.signal });
+    let body = await toBlob(base.canvas, 0.85);
+    if (body.size > 1400 * 1024) body = await toBlob(base.canvas, 0.7);
+    const r = await fetch(TIDY_URL, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body, signal: ctrl.signal });
     if (!r.ok) throw new Error('tidy ' + r.status);
     const j = await r.json(), img = await loadImg(j.image);
-    const W = view.canvas.width, H = view.canvas.height;
-    const out = document.createElement('canvas'); out.width = W; out.height = H;
-    out.getContext('2d').drawImage(img, 0, 0, W, H);
+    const out = document.createElement('canvas'); out.width = PLATE_W; out.height = PLATE_H;
+    out.getContext('2d').drawImage(img, 0, 0, PLATE_W, PLATE_H);
     // The window should not have moved; use the AI's corners only if they agree with ours.
-    let win = view.win, score = 0.55;
+    let win = base.win, score = 0.6;
     for (const w of (Array.isArray(j.windows) ? j.windows : [])) {
       if (!validQuad(w.corners)) continue;
-      const b = bbox(w.corners.map(([x, y]) => [x * W, y * H]));
-      const sc = iou(b, view.win);
+      const b = bbox(w.corners.map(([x, y]) => [x * PLATE_W, y * PLATE_H])).map(Math.round);
+      const sc = iou(b, base.win);
       if (sc > score) { score = sc; win = b; }
     }
-    const check = sameRoom(view.canvas, out, view.win);
-    console.info('[snap] tidy check', check);
-    if (!check.ok) return { ...view, tidyRejected: check };
-    return { canvas: out, win, plate: view.plate, tidy: true };
+    const check = sameRoom(base.canvas, out, base.win, plateCoverage(state.photo, state.corners, base.win, 48, 32));
+    console.info('[snap] tidy check', JSON.stringify(check));
+    if (!check.ok) return { ...base, tidyRejected: check };
+    return { canvas: out, win, floor: j.floor, tidy: true };
   } catch (e) {
     console.info('[snap] tidy skipped', String(e && e.message || e));
-    return view;
+    return base;
   } finally { clearTimeout(timer); }
 }
 // Did the AI keep the room? Compare both images on a coarse grid, outside the window area (where the old shade and
 // the view live). Clutter removal changes a few cells; a repaint or swapped furniture changes many.
-function sameRoom(a, b, win) {
-  const GW = 48, GH = 36;
+function sameRoom(a, b, win, coverage) {
+  const GW = 48, GH = 32;
   const grid = src => { const c = document.createElement('canvas'); c.width = GW; c.height = GH; const x = c.getContext('2d'); x.drawImage(src, 0, 0, GW, GH); return x.getImageData(0, 0, GW, GH).data; };
   const A = grid(a), B = grid(b), W = a.width, H = a.height;
   const [x0, y0, x1, y1] = win, padX = (x1 - x0) * 0.12, padTop = (y1 - y0) * 0.9, padBot = (y1 - y0) * 0.1;
@@ -222,6 +222,7 @@ function sameRoom(a, b, win) {
   for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
     const px = (gx + 0.5) / GW * W, py = (gy + 0.5) / GH * H;
     if (px > x0 - padX && px < x1 + padX && py > y0 - padTop && py < y1 + padBot) continue; // window + old shade area
+    if (coverage && !coverage[gy * GW + gx]) continue; // smeared edge: the AI is supposed to repaint it
     const i = (gy * GW + gx) * 4;
     const la = A[i] + A[i + 1] + A[i + 2] + 1, lb = B[i] + B[i + 1] + B[i + 2] + 1;
     tone.push(Math.abs(la - lb) / 3);
@@ -283,8 +284,8 @@ async function makeRoom() {
     paintWorking(photoView(state.photo, state.corners).canvas);
     step('room', 'on'); step('picks', 'on');
     const t0 = Date.now();
-    const roomP = tidyRoom({ ...photoView(state.photo, state.corners), plate: base }).then(view => {
-      step('room', 'ok'); paintWorking(view.canvas); return view;
+    const roomP = tidyPlate(base).then(room => {
+      step('room', 'ok'); if (room.tidy) paintWorking(room.canvas); return room;
     });
     const picksP = getPicks(base).then(p => { step('picks', 'ok'); return p; });
     const [room, picks] = await Promise.all([roomP, picksP]);
@@ -293,7 +294,7 @@ async function makeRoom() {
     await buildViews();
     const left = 1600 - (Date.now() - t0); if (left > 0) await sleep(left); // long enough to read what happened
     step('hang', 'ok');
-    saveRoomForStudio(room.plate || room); // best effort, for "See it in 3D"
+    if (await openStudio(room, state.picks)) return;
     await sleep(250);
     showResults();
     track('snap_picks_shown', { fallback: !!picks.fallback, room: picks.room, picks: state.picks.map(p => p.id) });
@@ -303,12 +304,22 @@ async function makeRoom() {
     $('err').textContent = "Something went wrong setting up your room. Try another photo, or text Dana a photo instead."; $('err').hidden = false;
   } finally { busy = false; }
 }
+// Hand off to the 3D studio: the room goes into this browser's storage as "Your room", Dana's picks into the session.
+// Returns false (stay on the 2D results) if storage isn't available, e.g. some private browsing modes.
+async function openStudio(room, picks) {
+  if (!(await saveRoomForStudio(room))) return false;
+  try { sessionStorage.setItem('tl-dana-picks', JSON.stringify(picks.map(p => ({ id: p.id, reason: p.reason })))); } catch { return false; }
+  track('snap_open_studio', { tidy: !!room.tidy, picks: picks.map(p => p.id) });
+  location.href = studioHref(picks[0]);
+  return true;
+}
 async function saveRoomForStudio(room) {
   try {
     const [x0, y0, x1, y1] = room.win;
     const floor = typeof room.floor === 'number' && room.floor > 0.3 ? Math.round(room.floor * PLATE_H) : Math.round(y1 + (PLATE_H - y1) * 0.55);
     await saveMyRoom({ blob: await toBlob(room.canvas, 0.9), win: [x0, y0, x1, y1], floor: Math.max(floor, y1 + 20) });
-  } catch {}
+    return true;
+  } catch { return false; }
 }
 
 /* ---------------- 4. Results ---------------- */
@@ -426,15 +437,15 @@ async function fromDana(token) {
     paintWorking(photoView(state.photo, state.corners).canvas);
     step('picks', 'ok'); step('room', 'on');
     const t0 = Date.now();
-    state.room = await tidyRoom({ ...photoView(state.photo, state.corners), plate: base });
-    step('room', 'ok'); paintWorking(state.room.canvas);
+    state.room = await tidyPlate(base);
+    step('room', 'ok'); if (state.room.tidy) paintWorking(state.room.canvas);
     const n = normalizePicks({ room: v.room, picks: v.picks });
     state.picks = n.picks; state.room_type = n.room;
     step('hang', 'on');
     await buildViews();
     const left = 1200 - (Date.now() - t0); if (left > 0) await sleep(left);
     step('hang', 'ok');
-    saveRoomForStudio(state.room.plate);
+    if (await openStudio(state.room, state.picks)) return;
     showResults();
     track('snap_from_text', { picks: state.picks.map(p => p.id) });
   } catch (e) {
