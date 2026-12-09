@@ -37,9 +37,10 @@ Only recommend once you know the room and the customer's main goal, and you have
 Use "notes" to remember what you've learned (only fields you know).
 Set "handoff": true when the rule book says to hand off to a person.
 Exact prices: never guess or do the math yourself. When the customer has given a window size (width x height in inches) and an exact price would help, fill "price_check" with the shades and sizes and leave "reply" short; you will get the exact prices back and then write the real reply. Lining (Roman only) and liner ("filter" or "dark", woven only) are optional. If they ask the price of a type without naming a fabric, price a typical fabric of that type for their size and say prices are the same across fabrics of that type.
+Doors and wide openings: if the photo shows a sliding glass door, patio door or French door, set notes.opening to "door"; a window wider than about 8 feet is "wide"; otherwise "window". For a door or wide opening recommend ONLY roller or zebra shades (Romans and wovens stack deep at the top, hang heavy and get in the way of the door). Say they mount above the frame so the door clears, and that past 96 inches it is 2 or 3 shades side by side. Ask for the width before promising a fit. Over 120 inches tall, or needing more than 3 shades, set "handoff": true.
 For a customer with several windows or rooms, keep track of them in notes.rooms (e.g. "primary bedroom 2 windows; dining room 1 window").
 Respond with JSON only, no prose around it:
-{"reply":"...","picks":null or [{"id":"<exact id>","label":"<2-3 words>","reason":"<short reason>"}],"price_check":null or [{"id":"<exact id>","width":36,"height":60,"lining":false,"liner":""}],"handoff":false,"notes":{"name":"","room":"","rooms":"","goal":"","light":"","style":"","paint":"","windows":"","sizes":"","other":""}}`;
+{"reply":"...","picks":null or [{"id":"<exact id>","label":"<2-3 words>","reason":"<short reason>"}],"price_check":null or [{"id":"<exact id>","width":36,"height":60,"lining":false,"liner":""}],"handoff":false,"notes":{"name":"","room":"","rooms":"","goal":"","light":"","style":"","paint":"","windows":"","opening":"","sizes":"","other":""}}`;
 
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
 const html = body => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
@@ -185,7 +186,7 @@ async function onMessage(env, helpers, { from, text, imageUrl, channel, origin }
   if (ans && ans.notes) th.notes = mergeNotes(th.notes, ans.notes);
   let link = '', renderJob = null;
   if (ans && Array.isArray(ans.picks) && ans.picks.length) {
-    const n = normalizePicks({ room: th.notes.room, picks: ans.picks });
+    const n = normalizePicks({ room: th.notes.room, picks: ans.picks, opening: th.notes.opening });
     const labels = new Map(ans.picks.map(p => [String(optionById(p && p.id)?.id || ''), String((p && p.label) || '').slice(0, 30)]));
     n.picks.forEach((p, i) => { p.label = labels.get(p.id) || SLOT_WORDS[i]; });
     th.picks = n.picks.map(p => ({ id: p.id, reason: p.reason, label: p.label }));

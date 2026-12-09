@@ -45,7 +45,11 @@ const PICKS_PROMPT = "You are Dana, the designer at Hello Shade, a custom window
   'the way a friendly designer would text it, specific to what you see in this room (name a color, material or object). ' +
   'No prices in the reasons. Also say what room this is (bedroom, nursery, living room, kitchen, bathroom, home office, ' +
   'dining room or other).\n' +
-  'Reply with JSON only, no prose: {"room":"...","picks":[{"id":"<exact id from the list>","reason":"..."}]}\n\n' +
+  'Also say what the opening is: "window"; "door" for a sliding glass door, patio door or French door (glass down to the floor, ' +
+  'door handles or tracks); or "wide" for a window wider than about 8 feet. For a door or wide opening, pick ONLY roller or zebra ' +
+  'shades (Romans and wovens stack deep, hang heavy and block a door), and add a "note" under 120 characters saying it will be ' +
+  'rollers mounted above the frame, split into 2-3 side by side if it is wider than 8 feet, and that Dana will confirm with the width.\n' +
+  'Reply with JSON only, no prose: {"room":"...","opening":"window|door|wide","note":"","picks":[{"id":"<exact id from the list>","reason":"..."}]}\n\n' +
   'Options (id · light · color hex · price):\n';
 const DEFAULT_ORIGINS = 'https://helloshade.co';
 const MAX_BYTES = 300 * 1024;
@@ -153,7 +157,7 @@ export default {
       const got = await pickShades('data:image/jpeg;base64,' + toBase64(bytes), env);
       const out = got.answer ? normalizePicks(got.answer) : normalizePicks({});
       // Only ids and reasons go back; the page looks up names, colors and prices in the same catalog.
-      const body = { room: out.room, picks: out.picks.map(p => ({ id: p.id, reason: p.reason })), fallback: !got.answer || out.fallback, model: got.model || null, ms: Date.now() - t0 };
+      const body = { room: out.room, opening: out.opening, note: out.note, picks: out.picks.map(p => ({ id: p.id, reason: p.reason })), fallback: !got.answer || out.fallback, model: got.model || null, ms: Date.now() - t0 };
       if (request.headers.get('X-HS-Debug') === '1') body.debug = got.tries;
       return reply(200, body);
     }

@@ -16,6 +16,7 @@ import { roomResponse } from './room-response.js';
 import { prepareClothLighting } from './cloth-lighting.js';
 import { ROOMS, roomWindow, windowCorners } from './room-catalog.js';
 // Dana's 3 picks for this customer (from a texted link via /snap/): [{id:"type|Family|Color", reason}].
+let DANA_NOTE='';try{DANA_NOTE=sessionStorage.getItem('tl-dana-note')||'';}catch{}
 let DANA_PICKS=null;try{const raw=sessionStorage.getItem('tl-dana-picks');const p=raw&&JSON.parse(raw);if(Array.isArray(p)&&p.length)DANA_PICKS=p.slice(0,3).map(x=>{const [t,f,c]=String(x.id).split('|');return{chip:t,f,c,reason:x.reason||''};});}catch{}
 const DANA_SLOTS=['Best fit','Different light','Wildcard'];
 // The customer's own restyled photo (flow/my-room.js, saved on their phone by Try on your window).
@@ -233,7 +234,9 @@ function updatePick(){
    const strip=document.createElement('div');strip.className='dp-strip';strip.innerHTML=DANA_PICKS.map((p,i)=>`<button type="button" data-dpick="${i}"><b>${DANA_SLOTS[i]||'Pick '+(i+1)}</b><span>${p.f} ${p.chip==='woven'?'Woven':(CATALOG[p.chip]?.label||p.chip)}</span></button>`).join('');box.after(strip);}
   const cur=DANA_PICKS.findIndex(p=>p.chip===chip&&p.f===f.name&&p.c===c.name);
   document.querySelectorAll('[data-dpick]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.dpick===cur)));
-  const p=DANA_PICKS[cur];$('rec-text').innerHTML=p?`<b>${DANA_SLOTS[cur]}.</b> ${p.reason.replace(/[<>&]/g,'')}`:`Dana picked 3 shades for your room. Tap one to see it on your window.`;
+  const p=DANA_PICKS[cur];const esc=t=>t.replace(/[<>&]/g,'');$('rec-text').innerHTML=(p?`<b>${DANA_SLOTS[cur]}.</b> ${esc(p.reason)}`:`Dana picked 3 shades for your room. Tap one to see it on your window.`)+(DANA_NOTE?`<br><small>${esc(DANA_NOTE)}</small>`:'');
+ }else if(state.room==='mine'){
+ $('rec-text').innerHTML='Text Dana this photo and she\'ll pick shades that fit this exact opening.';const ap=$('rec-apply');ap.textContent='Text Dana';ap.removeAttribute('aria-pressed');
  }else{
  const rec=RECS[state.room]||RECS['living-room'];$('rec-text').innerHTML=`Dana recommends ${rec.text}`;
  const applied=chip===rec.chip&&f.name===rec.f;const ap=$('rec-apply');ap.setAttribute('aria-pressed',String(applied));ap.textContent=applied?'Applied':'Apply';}
@@ -245,6 +248,7 @@ document.addEventListener('click',e=>{
  if(li&&chipOf()==='woven'){state.liner=LIGHT_LINER[li.dataset.light]||'none';engaged('pick:liner-'+state.liner);lighting();refresh();return;}
  if(li){const fams=typeFams(chipOf(),li.dataset.light);if(fams.length){setLook(chipOf(),fams[0].name,fams[0].colors[0].name);engaged('pick:'+li.dataset.light);}return;}
  const dp=e.target.closest('[data-dpick]');if(dp&&DANA_PICKS){const p=DANA_PICKS[+dp.dataset.dpick];if(p){setLook(p.chip,p.f,p.c);engaged('pick:dana-'+dp.dataset.dpick);}return;}
+ if(e.target.closest('#rec-apply')&&state.room==='mine'&&!DANA_PICKS){engaged('pick:rec-text');location.href=smsHref(DANA_SMS,"Hi Dana! I'm sending a photo of my window.");return;}
  if(e.target.closest('#rec-apply')){const rec=RECS[state.room]||RECS['living-room'];setLook(rec.chip,rec.f,rec.c);engaged('pick:rec');return;}
 });
 /* Room menu on the room name */

@@ -69,6 +69,15 @@ function fallbackOption(i) {
 }
 
 const ROOMS = ['bedroom', 'nursery', 'living room', 'kitchen', 'bathroom', 'home office', 'dining room', 'other'];
+// Doors and very wide openings: Romans and wovens stack deep at the top and hang heavy, so they block a door
+// and can't be made that wide. Only rollers-style shades (roller, zebra) go there, split side by side past 96".
+export const OPENINGS = ['window', 'door', 'wide'];
+const DOOR_OK = new Set(['roller', 'zebra']);
+const DOOR_FALLBACK = [
+  { id: 'roller|Flax|Cream', reason: 'A slim roller clears the door and rolls up out of the way.' },
+  { id: 'roller|Linen Fleck|Cream', reason: 'Blackout roller for full darkness, split into panels.' },
+  { id: 'zebra|Twin Light|White', reason: 'Zebra lets you tilt light in without raising the shade.' },
+];
 const cleanReason = s => String(s || '').replace(/\s+/g, ' ').replace(/^["'\s]+|["'\s]+$/g, '').slice(0, 110);
 
 // Model answer (any shape) -> { room, picks: [{...option, reason}] } with exactly 3 different families.
@@ -76,9 +85,11 @@ const cleanReason = s => String(s || '').replace(/\s+/g, ' ').replace(/^["'\s]+|
 export function normalizePicks(answer) {
   const a = answer && typeof answer === 'object' ? answer : {};
   const picks = [], seen = new Set();
+  const opening = OPENINGS.includes(String(a.opening || '').toLowerCase()) ? String(a.opening).toLowerCase() : 'window';
+  const doorish = opening !== 'window';
   for (const p of Array.isArray(a.picks) ? a.picks : []) {
     const o = optionById(p && p.id);
-    if (!o) continue;
+    if (!o || (doorish && !DOOR_OK.has(o.type))) continue;
     const fam = `${o.type}|${o.family}`;
     if (seen.has(fam)) continue;
     seen.add(fam);
@@ -86,13 +97,22 @@ export function normalizePicks(answer) {
     if (picks.length === 3) break;
   }
   let fallback = false;
-  for (let i = 0; picks.length < 3 && i < FALLBACK.length * 2; i++) {
+  for (let i = 0; doorish && picks.length < 3 && i < DOOR_FALLBACK.length; i++) {
+    const o = optionById(DOOR_FALLBACK[i].id);
+    if (!o || seen.has(`${o.type}|${o.family}`)) continue;
+    seen.add(`${o.type}|${o.family}`); fallback = true;
+    picks.push({ ...o, reason: DOOR_FALLBACK[i].reason });
+  }
+  for (let i = 0; !doorish && picks.length < 3 && i < FALLBACK.length * 2; i++) {
     const o = fallbackOption(i % FALLBACK.length), fam = `${o.type}|${o.family}`;
     if (seen.has(fam)) continue;
     seen.add(fam); fallback = true;
     picks.push({ ...o, reason: FALLBACK[i % FALLBACK.length].reason });
   }
   const room = ROOMS.includes(String(a.room || '').toLowerCase()) ? String(a.room).toLowerCase() : '';
-  return { room, picks, fallback };
+  const note = doorish ? (cleanReason(a.note) || (opening === 'door'
+    ? 'This looks like a door, so these are rollers that clear it. Send Dana the width and she\'ll confirm the fit.'
+    : 'This opening is wide, so it would be 2–3 rollers side by side. Send Dana the width to confirm.')) : '';
+  return { room, picks, fallback, opening, note };
 }
 export const fallbackPicks = () => normalizePicks({});

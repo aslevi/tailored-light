@@ -289,7 +289,7 @@ async function makeRoom() {
     });
     const picksP = getPicks(base).then(p => { step('picks', 'ok'); return p; });
     const [room, picks] = await Promise.all([roomP, picksP]);
-    state.room = room; state.picks = picks.picks; state.room_type = picks.room;
+    state.room = room; state.picks = picks.picks; state.room_type = picks.room; state.note = picks.note || '';
     step('hang', 'on');
     await buildViews();
     const left = 1600 - (Date.now() - t0); if (left > 0) await sleep(left); // long enough to read what happened
@@ -308,7 +308,7 @@ async function makeRoom() {
 // Returns false (stay on the 2D results) if storage isn't available, e.g. some private browsing modes.
 async function openStudio(room, picks) {
   if (!(await saveRoomForStudio(room))) return false;
-  try { sessionStorage.setItem('tl-dana-picks', JSON.stringify(picks.map(p => ({ id: p.id, reason: p.reason })))); } catch { return false; }
+  try { sessionStorage.setItem('tl-dana-picks', JSON.stringify(picks.map(p => ({ id: p.id, reason: p.reason })))); sessionStorage.setItem('tl-dana-note', state.note || ''); } catch { return false; }
   track('snap_open_studio', { tidy: !!room.tidy, picks: picks.map(p => p.id) });
   location.href = studioHref(picks[0]);
   return true;
@@ -439,8 +439,8 @@ async function fromDana(token) {
     const t0 = Date.now();
     state.room = await tidyPlate(base);
     step('room', 'ok'); if (state.room.tidy) paintWorking(state.room.canvas);
-    const n = normalizePicks({ room: v.room, picks: v.picks });
-    state.picks = n.picks; state.room_type = n.room;
+    const n = normalizePicks({ room: v.room, picks: v.picks, opening: v.opening, note: v.note });
+    state.picks = n.picks; state.room_type = n.room; state.note = n.note;
     step('hang', 'on');
     await buildViews();
     const left = 1200 - (Date.now() - t0); if (left > 0) await sleep(left);
