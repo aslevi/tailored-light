@@ -17,6 +17,7 @@
 //      SENDBLUE_NUMBER, GUIDE_URL, SITE_URL, DANA_MODEL (vars); DANA_KV (KV binding).
 import { optionLines, normalizePicks, optionById, TYPE_LABEL } from '../../flow/pick-options.js';
 import { quote, money, ESTIMATE_NOTE, PRICE_HOLD_NOTE } from '../../flow/pricing.js';
+import { sameRoomServer } from './imgcheck.js';
 
 const DEFAULT_DANA_MODEL = 'anthropic/claude-sonnet-5.5,anthropic/claude-haiku-5.5,google/gemma-4-26b-a4b-it';
 const MAX_HISTORY = 40;            // messages kept per thread
@@ -31,11 +32,11 @@ const VISION_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gi
 const CORE = `You are texting with a customer as Dana. Follow the RULE BOOK below; it is written by the business owner and wins over your own habits.
 Reply as one text message: plain text, no markdown, no bullet characters, no links unless the rule book gives them. Keep it short.
 You may only recommend shades from the FABRIC LIST (use the exact id). When you recommend, recommend exactly 3 and put them in "picks". In "reply", talk like an expert: name the shade types and why each suits this room (light, privacy, how the room is used, what's already in it). Don't list color names; the link shows the colors. When they've sent a photo, pictures of the 3 picks on their own window are texted automatically right after your reply, each captioned with your label and the shade name, so you can say something like "Here's how they'd look on your window" but never write a URL yourself. Make the 3 picks genuinely different and use at least 2 shade types (roller, Roman, woven, zebra). If they need it dark, all 3 should be able to go dark: e.g. a blackout roller, a Roman (mention the room-darkening lining), a woven (mention the blackout liner). Put your best fit first. Give each pick a short "label" (2-3 words) that says why it's there, like "Best fit", "Softer look", "Natural texture", "Budget pick".
-Write like texting: short. Separate thoughts with a blank line; each one becomes its own text bubble. At most 3 bubbles, each under 25 words. Ask at most one question per message.
+Write like texting: short. Separate thoughts with a blank line; each one becomes its own text bubble. At most 3 bubbles, each under 25 words; cut words rather than going over. Ask at most one question per message.
 Only recommend once you know the room and the customer's main goal, and you have seen a photo (or they said they can't send one). Before that, ask one or two short questions per text.
 Use "notes" to remember what you've learned (only fields you know).
 Set "handoff": true when the rule book says to hand off to a person.
-Exact prices: never guess or do the math yourself. When the customer has given a window size (width x height in inches) and an exact price would help, fill "price_check" with the shades and sizes and leave "reply" short; you will get the exact prices back and then write the real reply. Lining (Roman only) and liner ("filter" or "dark", woven only) are optional.
+Exact prices: never guess or do the math yourself. When the customer has given a window size (width x height in inches) and an exact price would help, fill "price_check" with the shades and sizes and leave "reply" short; you will get the exact prices back and then write the real reply. Lining (Roman only) and liner ("filter" or "dark", woven only) are optional. If they ask the price of a type without naming a fabric, price a typical fabric of that type for their size and say prices are the same across fabrics of that type.
 For a customer with several windows or rooms, keep track of them in notes.rooms (e.g. "primary bedroom 2 windows; dining room 1 window").
 Respond with JSON only, no prose around it:
 {"reply":"...","picks":null or [{"id":"<exact id>","label":"<2-3 words>","reason":"<short reason>"}],"price_check":null or [{"id":"<exact id>","width":36,"height":60,"lining":false,"liner":""}],"handoff":false,"notes":{"name":"","room":"","rooms":"","goal":"","light":"","style":"","paint":"","windows":"","sizes":"","other":""}}`;
@@ -484,7 +485,7 @@ export async function adminImage(request, env) {
 // Runs hourly (Cron Trigger in wrangler.toml). Only 9am-8pm New York time, Monday to Saturday (rule book hours).
 const DAY = 86400000;
 const FOLLOWUP_NOTE = `=== FOLLOW-UP ===
-The customer hasn't replied since your last text. Write ONE short, friendly follow-up text that picks up where you left off and refers to their room or what they were deciding. No pressure, no guilt, no "just checking in". Offer one easy next step (a question, swatches, or measuring help). If the conversation was already finished (they said no, bought elsewhere, said thanks/bye, or a person took over), reply with {"skip":true} instead.`;
+The customer hasn't replied since your last text. Write ONE short, friendly follow-up text (under 30 words) that refers to their room and the options you showed them, like a designer who remembered. No pressure, no guilt, no "just checking in", don't repeat your last question word for word. Offer one easy next step: which option they liked, swatches of the 3 picks ($10, credited to their order), or help measuring. If the conversation was already finished (they said no, bought elsewhere, said thanks/bye, or a person took over), reply with {"skip":true} instead.`;
 const FOLLOWUP_NOTE_2 = FOLLOWUP_NOTE + `\nThis is the last follow-up you will send, so make it easy to come back later ("whenever you're ready").`;
 
 function nowET(d = new Date()) {
@@ -553,6 +554,7 @@ function lightLook(o) {
 async function renderPicks(env, helpers, photo, picks, origin) {
   const room = await photoDataUrl(env, photo.id);
   if (!room) return [];
+  const original = Uint8Array.from(atob(room.split(',')[1]), c => c.charCodeAt(0));
   const site = (env.SITE_URL || 'https://helloshade.co').replace(/\/+$/, '');
   const jobs = picks.slice(0, 3).map(async (o, i) => {
     const caption = `${o.label || SLOT_WORDS[i] || 'Option ' + (i + 1)}: ${o.family} ${TYPE_LABEL[o.type]}`;
@@ -562,13 +564,20 @@ async function renderPicks(env, helpers, photo, picks, origin) {
 1. Remove whatever is on the window now (old shades, blinds, curtains, rods), rebuilding the window, trim and wall behind it exactly as they would look. Remove small loose clutter (bottles, papers, cables, clothes).
 2. Install ${TYPE_LOOK[o.type] || 'a custom window shade'}, mounted inside the window frame, lowered about two-thirds of the way down so the bottom of the window still shows.
 3. The fabric is the one in the second photo${swatch ? '' : ''}: color about ${o.hex}, same texture and pattern, at a realistic scale. ${lightLook(o)}
-Keep everything else exactly the same: wall color, trim, window shape and grilles, floor, furniture, decor, bedding, camera angle and framing. Do not add anything else. Photorealistic, natural daylight, no text.`;
+Keep everything else exactly the same: wall color, the window trim's color and material, the window's shape, panes and grilles, the view outside, floor, furniture, decor, bedding, camera angle and framing. The shade sits inside the existing frame; do not repaint or rebuild the frame. Do not add anything else. Photorealistic, natural daylight, no text.`;
       const content = [{ type: 'image_url', image_url: { url: room } }];
       if (swatch) content.push({ type: 'image_url', image_url: { url: swatch } });
       content.push({ type: 'text', text: prompt });
-      const url = await renderImage(env, content);
-      if (!url) return { caption, url: null };
-      let bytes = Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0));
+      // Render, check the room didn't change, one retry; a missing picture beats a wrong one.
+      let bytes = null, check = null;
+      for (let attempt = 0; attempt < 2 && !bytes; attempt++) {
+        const url = await renderImage(env, content);
+        if (!url) continue;
+        const b = Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0));
+        try { check = await sameRoomServer(env, original, b, photo.corners); } catch (e) { check = { ok: true, error: String(e && e.message || e) }; }
+        if (check.ok) bytes = b; else console.log('render rejected', JSON.stringify(check));
+      }
+      if (!bytes) return { caption, url: null, check };
       if (env.IMAGES) {
         try {
           const out = await env.IMAGES.input(new Blob([bytes]).stream()).transform({ width: 1280, height: 1280, fit: 'scale-down' }).output({ format: 'image/jpeg', quality: 82 });
@@ -577,7 +586,7 @@ Keep everything else exactly the same: wall color, trim, window shape and grille
       }
       const id = rid(12);
       await env.DANA_KV.put('media:' + id, bytes, { expirationTtl: 90 * 86400 });
-      return { caption, url: `${origin}/dana/media/${id}.jpg` };
+      return { caption, url: `${origin}/dana/media/${id}.jpg`, check };
     } catch (e) {
       return { caption, url: null, error: String(e && e.message || e) };
     }
