@@ -106,3 +106,14 @@ Customers text a photo; Dana (Claude via OpenRouter) asks a few questions, then 
 - **Deploys:** automatic. Cloudflare Workers Builds deploys this folder on every push to main (dashboard → hs-detect-window → Settings → Builds).
 - **Setup:** `npx wrangler kv namespace create DANA_KV` (paste the id into `wrangler.toml`), set `SENDBLUE_NUMBER`, then `npx wrangler secret put` for `DANA_KEY`, `SENDBLUE_API_KEY_ID`, `SENDBLUE_API_SECRET`, deploy, and point Sendblue's receive webhook at `https://<worker>/dana/sendblue?k=DANA_KEY`.
 - **Test without texting:** `POST /dana/test?k=DANA_KEY` with `{"from":"+1555…","text":"hi","image_url":"https://…jpg"}` returns Dana's reply and sends nothing.
+
+## Robot-customer self-test (selftest.js)
+
+Every night 2–5am New York time the hourly cron runs 3 robot customers per hour (12 a night, rotating through `PERSONAS`).
+A Haiku "customer" texts Dana through the same code real texts use (`test:st-*` threads, no texts sent, no pick pictures),
+then Sonnet grades each conversation against the rule book and a checklist.
+
+- Report (synthetic only, no key): `/dana/selftest/report` (text) or `?format=json`, `?date=YYYY-MM-DD`
+- Run now: `/dana/selftest/run?k=DANA_KEY&ids=slider-door,nursery` (or `&count=3`); the request stays open until done
+- Turn off: set the worker variable `SELFTEST=off`
+- Add a persona: one line in `PERSONAS`

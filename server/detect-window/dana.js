@@ -16,6 +16,7 @@
 // Env: OPENROUTER_API_KEY, DANA_KEY, SENDBLUE_API_KEY_ID, SENDBLUE_API_SECRET (secrets); IMAGES (Cloudflare Images binding);
 //      SENDBLUE_NUMBER, GUIDE_URL, SITE_URL, DANA_MODEL (vars); DANA_KV (KV binding).
 import { optionLines, normalizePicks, optionById, TYPE_LABEL } from '../../flow/pick-options.js';
+import { runSelftest, loadReport, reportText } from './selftest.js';
 import { quote, money, ESTIMATE_NOTE, PRICE_HOLD_NOTE, liningAvailable } from '../../flow/pricing.js';
 import { sameRoomServer } from './imgcheck.js';
 
@@ -37,10 +38,11 @@ Only recommend once you know the room and the customer's main goal, and you have
 Use "notes" to remember what you've learned (only fields you know).
 Set "handoff": true when the rule book says to hand off to a person.
 Exact prices: never guess or do the math yourself. When the customer has given a window size (width x height in inches) and an exact price would help, fill "price_check" with the shades and sizes and leave "reply" short; you will get the exact prices back and then write the real reply. Lining (Roman only) and liner ("filter" or "dark", woven only) are optional. If they ask the price of a type without naming a fabric, price a typical fabric of that type for their size and say prices are the same across fabrics of that type.
+Eyeballing size: when you get a photo, estimate the opening's width and height in inches from things of known size in the picture (interior doors are about 80" tall and 30-36" wide, ceilings 8-9 feet, outlets about 12-16" off the floor, kitchen counters 36" high, standard windows often 24-36" wide). Save it as notes.size_est like "about 70 x 60 (guess from photo)". Use it to judge door or wide openings and to give a rough price early: put it in "price_check" with "estimate": true and say "about" or "roughly" with the price. Never present a guess as exact. Before swatches or an order, ask for tape-measured width and height (inside the frame). If their numbers are far from your estimate (more than about a third off), politely ask them to double-check the measurement. If the photo gives you nothing to judge scale by, just ask for the size.
 Doors and wide openings: if the photo shows a sliding glass door, patio door or French door, set notes.opening to "door"; a window wider than about 8 feet is "wide"; otherwise "window". For a door or wide opening recommend ONLY roller or zebra shades (Romans and wovens stack deep at the top, hang heavy and get in the way of the door). Say they mount above the frame so the door clears, and that past 96 inches it is 2 or 3 shades side by side. Ask for the width before promising a fit. Over 120 inches tall, or needing more than 3 shades, set "handoff": true.
 For a customer with several windows or rooms, keep track of them in notes.rooms (e.g. "primary bedroom 2 windows; dining room 1 window").
 Respond with JSON only, no prose around it:
-{"reply":"...","picks":null or [{"id":"<exact id>","label":"<2-3 words>","reason":"<short reason>"}],"price_check":null or [{"id":"<exact id>","width":36,"height":60,"lining":false,"liner":""}],"handoff":false,"notes":{"name":"","room":"","rooms":"","goal":"","light":"","style":"","paint":"","windows":"","opening":"","sizes":"","other":""}}`;
+{"reply":"...","picks":null or [{"id":"<exact id>","label":"<2-3 words>","reason":"<short reason>"}],"price_check":null or [{"id":"<exact id>","width":36,"height":60,"lining":false,"liner":"","estimate":false}],"handoff":false,"notes":{"name":"","room":"","rooms":"","goal":"","light":"","style":"","paint":"","windows":"","opening":"","size_est":"","sizes":"","other":""}}`;
 
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
 const html = body => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
@@ -105,7 +107,23 @@ export async function handleDana(request, env, ctx, helpers) {
     return json(200, await onMessage(env, helpers, { from, text: b.text || '', imageUrl: b.image_url || '', channel: 'test', origin: url.origin }), cors);
   }
 
+  // Robot-customer self-test report (synthetic conversations only, no customer data).
+  if (path === '/dana/selftest/report') {
+    const r = await loadReport(env, url.searchParams.get('date') || '');
+    if (url.searchParams.get('format') === 'json') return json(200, r || {});
+    return new Response(reportText(r), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
+  }
+
   if (!keyOk(url, env)) return json(403, { error: 'forbidden' });
+
+  // Run robot customers now: /dana/selftest/run?k=KEY&ids=slider-door,nursery (or &count=3). Results land in the report.
+  if (path === '/dana/selftest/run') {
+    const ids = (url.searchParams.get('ids') || '').split(',').map(s => s.trim()).filter(Boolean);
+    const count = Math.min(6, Math.max(1, Number(url.searchParams.get('count') || 3)));
+    // Runs while the request stays open (background work after a response is cut off after ~30s).
+    const results = await runSelftest(env, { onMessage, loadThread, getGuide, helpers, origin: url.origin }, { ids, count, batch: Math.floor(Math.random() * 7) });
+    return json(200, { results, report: `${url.origin}/dana/selftest/report` });
+  }
 
   if (path === '/dana/sendblue' && request.method === 'POST') {
     let m = {};
@@ -152,7 +170,7 @@ export async function handleDana(request, env, ctx, helpers) {
 // Replies go out as soon as they're ready (Zev: instant), as short separate bubbles.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function onMessage(env, helpers, { from, text, imageUrl, channel, origin }) {
+export async function onMessage(env, helpers, { from, text, imageUrl, channel, origin, noPics = false }) {
   const t0 = Date.now();
   if (channel !== 'test') typing(env, channel, from);
   const th = await loadThread(env, from);
@@ -190,7 +208,7 @@ async function onMessage(env, helpers, { from, text, imageUrl, channel, origin }
     const labels = new Map(ans.picks.map(p => [String(optionById(p && p.id)?.id || ''), String((p && p.label) || '').slice(0, 30)]));
     n.picks.forEach((p, i) => { p.label = labels.get(p.id) || SLOT_WORDS[i]; });
     th.picks = n.picks.map(p => ({ id: p.id, reason: p.reason, label: p.label }));
-    if (th.photo && th.photo.id) {
+    if (th.photo && th.photo.id && !noPics) {
       // Keep a 3D-studio link on file (Dana can share it if they ask to see more), but don't send it by default.
       const token = rid(12);
       await env.DANA_KV.put('view:' + token, JSON.stringify({ photo: th.photo.id, corners: th.photo.corners || null, picks: th.picks, room: th.notes.room || '', name: th.notes.name || '', from }), { expirationTtl: 60 * 86400 });
@@ -266,7 +284,7 @@ async function photoDataUrl(env, id) {
 
 /* ---------------- rule book ---------------- */
 let guideCache = { text: '', at: 0 };
-async function getGuide(env) {
+export async function getGuide(env) {
   if (guideCache.text && Date.now() - guideCache.at < GUIDE_TTL_MS) return guideCache.text;
   if (env.GUIDE_URL) {
     try {
@@ -331,8 +349,10 @@ async function askDana(env, th, extra = '') {
 // Exact prices for the shades and sizes Dana asked about, one line each.
 export function priceLines(checks) {
   const out = [];
+  let guessed = false;
   for (let c of checks.slice(0, 12)) {
     const o = optionById(c && c.id);
+    if (c && c.estimate) guessed = true;
     const w = Number(c && c.width), h = Number(c && c.height);
     if (!o || !(w > 0) || !(h > 0)) continue;
     const style = o.type === 'woven' ? 'roman' : o.type;
@@ -348,6 +368,7 @@ export function priceLines(checks) {
     const name = `${o.family} ${TYPE_LABEL[o.type]} in ${o.color}, ${w}" x ${h}"${c.lining && o.type === 'roman' ? ', room-darkening lining' : ''}${o.type === 'woven' && c.liner ? `, ${c.liner === 'dark' ? 'blackout' : 'light-filtering'} liner` : ''}`;
     out.push(q && q.price ? `${name}: ${money(q.price)}${q.estimate || o.type === 'zebra' ? ' (estimate; ' + ESTIMATE_NOTE + ')' : ''}` : `${name}: outside our instant sizes (12-96" wide, 12-120" high), a person quotes it: hand off`);
   }
+  if (guessed && out.length) out.unshift('(These sizes are YOUR GUESS from the photo: say "about" or "roughly" with each price, and ask for tape-measured width and height before swatches or an order.)');
   return out.length ? out.join('\n') + `\n(${PRICE_HOLD_NOTE})` : '';
 }
 
@@ -431,13 +452,14 @@ async function sendText(env, channel, to, text, mediaUrl) {
 }
 
 /* ---------------- storage ---------------- */
-async function loadThread(env, num) {
+export async function loadThread(env, num) {
   const t = await env.DANA_KV.get('thread:' + num, 'json');
   return t || { num, msgs: [], notes: {}, created: Date.now() };
 }
 async function saveThread(env, th) {
   th.updated = Date.now();
-  await env.DANA_KV.put('thread:' + th.num, JSON.stringify(th));
+  await env.DANA_KV.put('thread:' + th.num, JSON.stringify(th), th.num.startsWith('test:st-') ? { expirationTtl: 7 * 86400 } : undefined);
+  if (th.num.startsWith('test:st-')) return; // robot-customer threads stay out of the inbox
   const idx = (await env.DANA_KV.get('threads', 'json')) || {};
   const last = th.msgs[th.msgs.length - 1];
   idx[th.num] = { updated: th.updated, last: last ? `${last.role === 'user' ? '' : last.role === 'arieh' ? 'You: ' : 'Dana: '}${(last.text || (last.img ? '[photo]' : '')).slice(0, 90)}` : '', paused: !!th.paused, flagged: th.flagged || 0, name: (th.notes && th.notes.name) || '' };

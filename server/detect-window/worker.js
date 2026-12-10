@@ -28,7 +28,8 @@
 //      PROVIDER_ORDER (optional, comma separated OpenRouter provider slugs to try first; falls back to any other).
 
 import { optionLines, normalizePicks, optionById } from '../../flow/pick-options.js';
-import { isDanaPath, handleDana, adminImage, runFollowups } from './dana.js';
+import { isDanaPath, handleDana, adminImage, runFollowups, onMessage, loadThread, getGuide } from './dana.js';
+import { runSelftest } from './selftest.js';
 
 const DEFAULT_MODEL = 'google/gemma-4-26b-a4b-it';
 // Dana's taste: Claude Haiku first (good at following the "3 different picks" brief), Gemma as the cheap backup.
@@ -106,9 +107,13 @@ const PROMPT_1000 = ASK +
   'Reply with JSON only: {"windows":[{"corners":[[x,y],[x,y],[x,y],[x,y]],"confidence":0.0}]}';
 
 export default {
-  // Hourly: Dana's follow-ups (dana.js runFollowups).
+  // Hourly: Dana's follow-ups (dana.js runFollowups). Overnight, 2-5am New York (7-10 UTC), 3 robot customers per hour.
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runFollowups(env));
+    const h = new Date(event.scheduledTime || Date.now()).getUTCHours();
+    if (h >= 7 && h <= 10 && env.SELFTEST !== 'off') {
+      ctx.waitUntil(runSelftest(env, { onMessage, loadThread, getGuide, helpers: { detect, toBase64 }, origin: 'https://hs-detect-window.arieh-s-levi.workers.dev' }, { count: 3, batch: h - 7 }).catch(e => console.log('selftest', e)));
+    }
   },
   async fetch(request, env, ctx) {
     // Dana by text (webhooks, admin inbox, /snap/ views) has its own auth and CORS: see dana.js.
