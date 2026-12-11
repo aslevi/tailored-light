@@ -116,10 +116,11 @@ export async function handleDana(request, env, ctx, helpers) {
 
   if (!keyOk(url, env)) return json(403, { error: 'forbidden' });
 
-  // Run robot customers now: /dana/selftest/run?k=KEY&ids=slider-door,nursery (or &count=3). Results land in the report.
+  // Run a robot customer now: /dana/selftest/run?k=KEY&ids=slider-door (or no ids for the next in rotation). Results land in the report.
   if (path === '/dana/selftest/run') {
-    const ids = (url.searchParams.get('ids') || '').split(',').map(s => s.trim()).filter(Boolean);
-    const count = Math.min(6, Math.max(1, Number(url.searchParams.get('count') || 3)));
+    // One conversation per request: each uses ~20 outbound requests and Cloudflare caps them per request.
+    const ids = (url.searchParams.get('ids') || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 1);
+    const count = 1;
     // Runs while the request stays open (background work after a response is cut off after ~30s).
     const results = await runSelftest(env, { onMessage, loadThread, getGuide, helpers, origin: url.origin }, { ids, count, batch: Math.floor(Math.random() * 7) });
     return json(200, { results, report: `${url.origin}/dana/selftest/report` });

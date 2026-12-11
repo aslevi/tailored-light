@@ -47,4 +47,4 @@ binding = "IMAGES"
 
 # Dana's follow-ups: checked hourly (only sends 9am-8pm New York time, Mon-Sat).
 [triggers]
-crons = ["17 * * * *"]
+crons = ["17 * * * *", "*/20 7-10 * * *"]

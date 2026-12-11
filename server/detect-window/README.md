@@ -109,11 +109,11 @@ Customers text a photo; Dana (Claude via OpenRouter) asks a few questions, then 
 
 ## Robot-customer self-test (selftest.js)
 
-Every night 2–5am New York time the hourly cron runs 3 robot customers per hour (12 a night, rotating through `PERSONAS`).
+Every night 2–5am New York time the hourly cron runs one robot customer every 20 minutes (12 a night, rotating through `PERSONAS`).
 A Haiku "customer" texts Dana through the same code real texts use (`test:st-*` threads, no texts sent, no pick pictures),
 then Sonnet grades each conversation against the rule book and a checklist.
 
 - Report (synthetic only, no key): `/dana/selftest/report` (text) or `?format=json`, `?date=YYYY-MM-DD`
-- Run now: `/dana/selftest/run?k=DANA_KEY&ids=slider-door,nursery` (or `&count=3`); the request stays open until done
+- Run one now: `/dana/selftest/run?k=DANA_KEY&ids=slider-door`; the request stays open until done (one conversation per request)
 - Turn off: set the worker variable `SELFTEST=off`
 - Add a persona: one line in `PERSONAS`

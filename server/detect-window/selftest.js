@@ -115,7 +115,7 @@ export async function runSelftest(env, deps, { ids = null, count = 3, batch = 0 
   if (ids && ids.length) list = PERSONAS.filter(p => ids.includes(p.id));
   else {
     const dayNum = Math.floor(Date.now() / 86400000);
-    const start = (dayNum * 12 + batch * count) % PERSONAS.length;
+    const start = (dayNum * 12 + batch * count) % PERSONAS.length; // 12 a night, a different dozen each day
     list = Array.from({ length: count }, (_, i) => PERSONAS[(start + i) % PERSONAS.length]);
   }
   const results = [];
