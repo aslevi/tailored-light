@@ -201,7 +201,8 @@ export async function onMessage(env, helpers, { from, text, imageUrl, channel, o
   if (th.paused) { await saveThread(env, th); return { paused: true }; }
 
   const ans = await askDana(env, th);
-  let reply = (ans && ans.reply) || "Sorry, I missed that. Mind sending it again?";
+  let reply = stripFiller((ans && ans.reply) || "Sorry, I missed that. Mind sending it again?");
+  if (breaksTextRules(reply)) reply = stripFiller(await tighten(env, reply));
   if (ans && ans.notes) th.notes = mergeNotes(th.notes, ans.notes);
   let link = '', renderJob = null;
   if (ans && Array.isArray(ans.picks) && ans.picks.length) {
@@ -426,6 +427,32 @@ function typing(env, channel, to) {
   }).catch(() => {});
 }
 // A reply with blank lines goes out as separate short texts, like a person typing.
+// Texting rules the model sometimes breaks, enforced here: no filler openers; at most 3 bubbles,
+// each under ~30 words, one question. Over the limits, a fast model rewrites it once (facts kept).
+const FILLER = /^(great|good|awesome|excellent) question[!.,]*\s*|^(love (that|it|this)|totally|absolutely|happy to help|of course|sure thing|oh,? nice|perfect)[!.,]*\s+/i;
+export function stripFiller(text) {
+  return splitBubbles(text).map(b => { const t = b.replace(FILLER, ''); return t ? t[0].toUpperCase() + t.slice(1) : b; }).join('\n\n');
+}
+export function breaksTextRules(text) {
+  const parts = String(text || '').split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
+  const words = b => b.split(/\s+/).filter(Boolean).length;
+  return parts.length > 3 || parts.some(b => words(b) > 32) || (String(text).match(/\?/g) || []).length > 1;
+}
+async function tighten(env, text) {
+  try {
+    const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + env.OPENROUTER_API_KEY, 'Content-Type': 'application/json', 'HTTP-Referer': 'https://helloshade.co', 'X-Title': 'Hello Shade Dana' },
+      body: JSON.stringify({ model: 'anthropic/claude-haiku-5.5', temperature: 0.3, max_tokens: 400, reasoning: { enabled: false }, messages: [
+        { role: 'system', content: 'Rewrite this text message from a shade designer so it has at most 3 short paragraphs separated by a blank line, each under 25 words, and at most ONE question (keep the most important one, at the end). Keep every price, size, product name and promise exactly as written; drop filler and repetition. Same language as the original. Return only the rewritten message.' },
+        { role: 'user', content: text }] }),
+    });
+    if (!r.ok) return text;
+    const out = String((await r.json()).choices?.[0]?.message?.content || '').trim();
+    return out && out.length < text.length * 1.2 && !/<\/?[a-z]/i.test(out) ? out : text;
+  } catch { return text; }
+}
+
 export function splitBubbles(text) {
   const parts = String(text || '').split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
   if (parts.length <= 3) return parts;
