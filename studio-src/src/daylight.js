@@ -1,7 +1,12 @@
 // Shared room-view shading. Linear RGB, illustrative estimates until measured
 // backlit samples are available. Fabric alpha controls visibility, not glow.
 export const daylightGLSL = `
-uniform float hsHalfWidth, hsDay, hsTransmit, hsRoman, hsZebra;
+uniform float hsHalfWidth, hsCoverage, hsDay, hsTransmit, hsRoman, hsZebra;
+float hsYarn(float a){
+  float lo=floor(a);
+  vec2 g=fract(sin(mod(vec2(lo,lo+1.),8192.)*17.317)*1363.41);
+  return mix(g.x,g.y,smoothstep(.12,.88,fract(a)))-.5;
+}
 vec3 hsDaylight(vec3 base, vec3 p, vec2 panel, vec3 n) {
   float x = clamp(p.x / hsHalfWidth, -1., 1.);
   float edge = max(0.,hsHalfWidth-abs(p.x));
@@ -17,21 +22,29 @@ vec3 hsDaylight(vec3 base, vec3 p, vec2 panel, vec3 n) {
   float thread = sin(573.*p.x+1.8*sin(27.*p.y))*.026+sin(431.*p.y+sin(21.*p.x))*.032;
   float aa = 1.-smoothstep(1.,3.1,max(fwidth(573.*p.x),fwidth(431.*p.y)));
   float weave = 1.+aa*thread+.016*sin(82.*p.x+sin(18.*p.y))*sin(112.*p.y);
+  // Larger yarn clusters stay visible at room scale. The detail fades
+  // when the projected yarn spacing is narrower than one pixel.
+  vec2 st=vec2(p.x,-p.y);
+  vec2 yarn=st*vec2(114.,162.)+.22*sin(st.yx*17.);
+  vec2 fade=1.-smoothstep(vec2(.45),vec2(1.45),fwidth(yarn));
+  float slubs=dot(fade,vec2(hsYarn(yarn.x),hsYarn(yarn.y)));
+  weave *= 1.+mix(.085,.24,hsRoman)*slubs;
   float facing = clamp(.84+.16*abs(n.z)+.12*n.y-.065*n.x,.60,1.1);
   float through = sky*hsTransmit*mix(1.,.64,hsZebra*step(p.z,0.));
-  vec3 light = vec3(.49,.46,.425)*facing + vec3(1.0,.94,.82)*through;
+  float bounce=1.-.68*hsCoverage*hsCoverage*(1.-smoothstep(0.,.55,hsTransmit));
+  vec3 light = vec3(.49,.46,.425)*facing*bounce + vec3(1.0,.94,.82)*through;
   return base*light*folds*weave*reveal;
 }`;
 
-export function setDaylight(m,{style,widthScale,day,transmit}){
+export function setDaylight(m,{style,widthScale,day,transmit,coverage=1}){
   const old=m.userData.hsUniforms;
   if(old){
-    old.hsDay.value=day;old.hsTransmit.value=transmit;
+    old.hsCoverage.value=coverage;old.hsDay.value=day;old.hsTransmit.value=transmit;
     old.hsHalfWidth.value=.83*widthScale;
     return;
   }
   const uniforms=m.userData.hsUniforms={
-    hsDay:{value:day},hsTransmit:{value:transmit},hsHalfWidth:{value:.83*widthScale},
+    hsCoverage:{value:coverage},hsDay:{value:day},hsTransmit:{value:transmit},hsHalfWidth:{value:.83*widthScale},
     hsRoman:{value:Number(style==='roman')},hsZebra:{value:Number(style==='zebra')}
   };
   m.onBeforeCompile=s=>{
@@ -50,6 +63,6 @@ export function setDaylight(m,{style,widthScale,day,transmit}){
         outgoingLight=mix(outgoingLight,daylightRGB,hsDay);
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey=()=> 'hs-daylight-v1-'+style;
+  m.customProgramCacheKey=()=> 'hs-daylight-v2-'+style;
   m.needsUpdate=true;
 }
