@@ -21,7 +21,7 @@ export function eveningWeight({tod,mood}={}){
  if(Number.isFinite(tod)){const k=clamp((tod-1.05)/.8);return k*k*(3-2*k);}
  return mood==='evening'?1:0;
 }
-export function roomResponse({coverage=0,style='roman',fabric='linen',color='#d7c5a2',opacity='filtering',alignment=1,mood='afternoon',lamp=true,tod,lampFade}={}){
+export function roomResponse({optics,coverage=0,style='roman',fabric='linen',color='#d7c5a2',opacity='filtering',alignment=1,mood='afternoon',lamp=true,tod,lampFade}={}){
  coverage=clamp(coverage);alignment=clamp(alignment);const scanned=/^w-/.test(fabric);if(scanned)fabric='reed';else if(/^(r|rp)-/.test(fabric))fabric='linen';
  const rgb=color.replace('#','').match(/../g).map(x=>parseInt(x,16)/255);
  const luma=.2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];
@@ -29,14 +29,14 @@ export function roomResponse({coverage=0,style='roman',fabric='linen',color='#d7
  // These are illustrative privacy fabrics, not open solar-screen meshes.
  const textile={linen:.43,basket:.30,smooth:.51,stripe:.40,reed:.34}[fabric]??.43;
  const clothTransmission=opacity==='blackout'?.008:textile*(.35+.65*luma);
- const transmission=style==='zebra'?.035*(.35+.65*luma)+.46*alignment:clothTransmission;
+ const transmission=optics ? optics.diffuse*(.4+.6*luma) : (style==='zebra'?.035*(.35+.65*luma)+.46*alignment:clothTransmission);
  const daylight=clamp(1-coverage+coverage*transmission);
  // Uncovered glass admits a sun patch; filtering fabric primarily scatters it.
- const direct=clamp(1-coverage+coverage*(style==='zebra'?.42*alignment:opacity==='blackout'?0:.012));
+ const direct=clamp(1-coverage+coverage*(optics?.beam??(style==='zebra'?.42*alignment:opacity==='blackout'?0:.012)));
  const w=eveningWeight({tod,mood}),mix=(day,eve)=>day+(eve-day)*w;
  const sunK=Number.isFinite(tod)?(tod<1?.18+.78*Math.min(1,tod/.8):.96):(mood==='afternoon'?.96:.18);
  return {transmission,daylight,direct,evening:w,
-  clothOpacity:1,
+  clothOpacity:optics?.opacity??1,
   sun:mix(sunK*direct,0),
   dimming:mix(.74*(1-Math.pow(daylight,.34)),.12*coverage),
   diffuse:mix(coverage*transmission,0),
@@ -46,6 +46,6 @@ export function roomResponse({coverage=0,style='roman',fabric='linen',color='#d7
   environment:mix(.06+.20*daylight,.025),
   lampIntensity:lamp?5.8*(lampFade??1):0,
   // Mild diffuse cloth scattering, independent of the room-facing lamp.
-  backscatter:opacity==='blackout'?0:mix(style==='zebra'?.06:clothTransmission*(scanned?.9:2.5),0)
+  backscatter:opacity==='blackout'?0:mix(style==='zebra'?.06:transmission*(scanned?.9:2.5),0)
  };
 }
