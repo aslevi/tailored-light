@@ -1,3 +1,6 @@
+import {createFallback} from './room-fallback.js';
+let fallback=false;
+import { lightClass, fabricLight, roomAdvice } from './fabric-light.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -60,7 +63,7 @@ function refresh(){
  document.querySelectorAll('[data-card]').forEach(c=>{const on=c.dataset.card===state.family;c.setAttribute('aria-current',String(on));if(on){const cf=c.querySelector('.card-face');cf.style.setProperty('--c',hex());cf.style.setProperty('--img',swatchURL(state.family,state.colorName));}});document.querySelectorAll('[data-pick]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pick===state.family+'|'+state.colorName)));
  $('fabric-name').textContent=state.family+' · '+state.colorName;$('fold-set').hidden=state.style!=='roman';$('fold-set').classList.toggle('locked',!foldsApply());$('fold-name').textContent=FOLDS[state.fold].label;$('fold-note').textContent=foldsApply()?FOLD_SHORT[state.fold]:'Woven comes in a classic flat fold';
  $('price').textContent=SITE.fromPrice(state.style,state.family)?'From '+SITE.money(SITE.fromPrice(state.style,state.family)):'';
- $('drop-value').textContent=Math.round(state.drop*100)+'% down';const band=mechanism?.state.bandAlignment??state.openness;if(state.style==='zebra'&&document.activeElement!==$('alignment'))$('alignment').value=band*100;$('alignment-value').textContent=band>.8?'Sheer':band<.2?'Privacy':'Partly open';
+ $('drop-value').textContent=Math.round(state.drop*100)+'% down';const band=mechanism?.state.bandAlignment??state.openness;if(state.style==='zebra'&&document.activeElement!==$('alignment'))$('alignment').value=band*100;$('alignment-value').textContent=band>.8?'Sheer':band<.2?'Closed':'Partly open';
  $('zebra-controls').hidden=state.style!=='zebra';$('opacity-options').hidden=!liningOK();
  $('mechanism-description').textContent=descriptions[state.style];$('selection').textContent=summary();if($('swatch-row'))updatePrice();
  $('lamp-toggle').textContent='Lamp';$('lamp-toggle').setAttribute('aria-pressed',String(state.lamp));$('lamp-hotspot').setAttribute('aria-label',state.lamp?'Turn lamp off':'Turn lamp on');$('lamp-hotspot').setAttribute('aria-pressed',String(state.lamp));$('ceiling-hotspot').setAttribute('aria-pressed',String(state.ceiling));$('ceiling-hotspot').setAttribute('aria-label',state.ceiling?'Turn ceiling light off':'Turn ceiling light on');
@@ -86,26 +89,25 @@ const shadeColor=()=>/^(w|r|rp)-/.test(state.fabric)&&hasTextureImage(state.fabr
 function rebuild(){
  if(!installation){refresh();return;}
  ensureWoven(state.fabric);
- if(mechanism){scene.remove(mechanism.root);mechanism.dispose();}
+ if(mechanism){scene?.remove(mechanism.root);mechanism.dispose();}
  mechanism=createMechanism({style:state.style,fabric:state.fabric,fold:foldsApply()?state.fold:'flat',color:shadeColor(),valance:state.style==='roller'?valanceFor(hex()):null,width:1.66*winK,height:1.30});
- mechanism.update({drop:actualDrop,openness:actualOpen});scene.add(mechanism.root);positionModel();lighting();
+ mechanism.update({drop:actualDrop,openness:actualOpen});scene?.add(mechanism.root);positionModel();lighting();
 }
 function lighting(){
  if(!mechanism)return;
  const even=state.mood==='evening',afternoon=state.mood==='afternoon',alignment=mechanism.state.bandAlignment??1;
  const wl=fam().weave?state.liner:null;
- const response=roomResponse({...state,opacity:(wl==='dark'||fam().light==='blackout')?'blackout':state.opacity,color:hex(),coverage:mechanism.state.actualDrop,alignment});
- // No liner: you can see out through the weave. Any liner makes the shade opaque.
- const fl=fam().weave?null:fam().light,op=(fam().open||[]);
- response.clothOpacity=wl==='none'?.999:fl==='sheer'?.8:fl==='screen'?(op.length?Math.max(.62,.9-.025*op[Math.floor(op.length/2)]):.8):1;
- if(state.style==='zebra')$('alignment-value').textContent=alignment>.8?'Sheer':alignment<.2?'Privacy':'Partly open';
- const by=mechanism.state.bottomY??-1.3;const f_=fam(),clothTrans=f_.blackout||f_.light==='blackout'||wl==='dark'||(state.style==='roman'&&!f_.weave&&state.opacity==='blackout')?0:/Sheer/.test(f_.name)?.6:state.style==='zebra'?.15+.35*alignment:f_.weave?.4*(.3+.7*(()=>{const v=hex().slice(1).match(/../g).map(x=>parseInt(x,16)/255);return .2126*v[0]+.7152*v[1]+.0722*v[2];})())*(wl==='none'?.6:1):f_.light==='sheer'?.55:f_.light==='screen'?.45:.3;
+ const optics=fabricLight(fam(),state,alignment);
+ const response=roomResponse({...state,optics,opacity:optics.kind,color:hex(),coverage:mechanism.state.actualDrop,alignment});
+ const clothTrans=response.transmission,by=mechanism.state.bottomY??-1.3;
+ if(state.style==='zebra')$('alignment-value').textContent=alignment>.8?'Sheer':alignment<.2?'Closed':'Partly open';
  const shadeBottomY=OPEN.y0+(.07-by)/1.38*(OPEN.y1-OPEN.y0);
- roomPlate?.update({...state,tod:state.tod??.5,clothTrans,shadeBottom:shadeBottomY},response);
+ roomPlate?.update({...state,tod:state.tod??.5,clothTrans,shadeBottom:shadeBottomY},response,mechanism,optics);
+ if(fallback)return;
  {const tod=state.tod??.5,night=Math.min(1,Math.max(0,tod-1)),sun=(tod<1?1:Math.pow(Math.max(0,1-(tod-1)/.85),1.3))*(1-night);
   const g=$('window-glow'),cover=mechanism.state.actualDrop??state.drop,shadeBottom=shadeBottomY;
   g.style.height=((Math.max(shadeBottom,OPEN.y0+6)-OPEN.y0)/1024*100)+'%';
-  g.style.opacity=String(Math.min(.95,clothTrans*sun*2.1*Math.min(1,cover*3)*(fam().weave?.25:1)));}
+  g.style.opacity=String(Math.min(.95,clothTrans*sun*1.25*Math.min(1,cover*3)*(fam().weave?.25:1)));}
  ceilingLight.intensity=state.ceiling?state.ceilingBrightness*5.5:0;
  scene.environmentIntensity=response.environment;
  ambient.intensity=response.ambient;key.intensity=response.bounce;fill.intensity=response.lampIntensity;
@@ -120,7 +122,7 @@ function lighting(){
  key.shadow.camera.left=-1.15;key.shadow.camera.right=1.15;key.shadow.camera.top=1.15;key.shadow.camera.bottom=-1.15;key.shadow.camera.near=.05;key.shadow.camera.far=15;key.shadow.camera.updateProjectionMatrix();key.shadow.normalBias=.0015;
  const mats=new Set();mechanism.root.traverse(o=>{if(o.material&&/textile|fabric|Sewn_hems/.test(o.material.name))mats.add(o.material);});
  for(const m of mats){
-  if(installation.lightField.backlit)installation.lightField.backlit.value=(fam().light==='blackout'||state.liner==='dark')?0:1;const LF=installation.lightField;LF.gaps??={value:0};LF.meanLum??={value:.6};LF.backlit??={value:1};
+  if(installation.lightField.backlit)installation.lightField.backlit.value=clothTrans===0?0:1;const LF=installation.lightField;LF.gaps??={value:0};LF.meanLum??={value:.6};LF.backlit??={value:1};
   const day=1-(response.evening||0),woven=!!fam().weave&&/^w-/.test(state.fabric);
   if(woven){
    // Sunlit woven woods glow: light passing through the reeds picks up a deeper, warmer version of their colour.
@@ -136,9 +138,11 @@ function lighting(){
   }
   if(m.name==='Sewn_hems'){m.emissiveIntensity*=.18;continue;}
   if(!fam().weave){
-   const transmit=clothTrans===0?0:state.style==='zebra'?.43:fl==='screen'?.53:fl==='sheer'?.86:state.style==='roman'?.94:.68;
+   // Opaque zebra bands stay opaque as the two sheer sections travel.
+   const transmit=state.style==='zebra'?.34:Math.min(1.12,clothTrans*(state.style==='roman'?3:2.1));
    const practical=state.lamp||state.ceiling;
-   setDaylight(m,{style:state.style,widthScale:winK,day:state.inspect?0:day*(practical?.65:1),transmit});
+   const sunAngle=.76+.24*Math.min(1,state.tod);
+   setDaylight(m,{style:state.style,widthScale:winK,day:state.inspect?0:day*(practical?.65:1),transmit:transmit*sunAngle,coverage:mechanism.state.actualDrop});
   }
   if(state.style!=='zebra'){
    if(fam().weave)prepareClothLighting(m,installation.lightField);
@@ -151,12 +155,12 @@ function lighting(){
  $('viewport').dataset.daylight=response.daylight.toFixed(4);
 }
 function size(){
- zoom=Math.min(zoom,Math.max(1,1536/$('viewport').clientWidth));
  fitShadeCanvas($('shade-canvas'),$('composition'),windowCorners(curRoom()));
  const host=state.inspect?$('inspect-stage'):$('shade-canvas'),width=host.clientWidth,height=host.clientHeight;
  if(!renderer||!width||!height)return;renderer.setPixelRatio(Math.min(devicePixelRatio*(state.inspect?1:zoom),6));renderer.setSize(width,height,false);inspectCamera.aspect=width/height;inspectCamera.updateProjectionMatrix();
 }
 function showInspect(value){
+ if(fallback)return;
  state.inspect=value;$('viewport').classList.toggle('inspecting',value);$('inspect-stage').hidden=!value;$('inspect-caption').hidden=!value;
  $('zoom-in').disabled=false;
  (value?$('inspect-stage'):$('shade-canvas')).append(renderer.domElement);camera=value?inspectCamera:roomCamera;controls.enabled=value;
@@ -182,7 +186,7 @@ function frameLoop(now){
  if(state.playing){playTime+=dt;state.drop=.5-.48*Math.cos(playTime*.95);$('drop').value=state.drop*100;$('drop-value').textContent=Math.round(state.drop*100)+'% down';}
  actualDrop=state.drop;actualOpen=state.openness;
  if(Math.abs(actualDrop-mechanism.state.drop)>.00001||Math.abs(actualOpen-mechanism.state.openness)>.00001){mechanism.update({drop:actualDrop,openness:actualOpen,time:now/1000});lighting();}
- installation.update({...state,time:now/1000});placeHandle();if(state.inspect)controls.update();renderer.render(scene,camera);frame=requestAnimationFrame(frameLoop);
+ installation.update?.({...state,time:now/1000});placeHandle();if(state.inspect)controls.update();renderer?.render(scene,camera);frame=requestAnimationFrame(frameLoop);
 }
 function summary(){const st=fam().weave?'Woven':CATALOG[state.style].label,fold=foldsApply()&&state.fold!=='flat'?FOLDS[state.fold].label.toLowerCase()+' ':'';return `${fold}${state.family} ${st} in ${state.colorName}`+(liningOK()&&state.opacity==='blackout'?' with room-darkening lining':'')+(linerName()?' with '+linerName():'');}
 function lookQuery(){const q=new URLSearchParams({room:state.room,s:state.style,f:state.family,c:state.colorName});if(foldsApply())q.set('r',state.fold);if(fam().weave&&state.liner!=='none')q.set('l',state.liner);else if(state.opacity==='blackout'&&state.style==='roman')q.set('l','dark');return q;}
@@ -202,7 +206,7 @@ function updatePrice(){const out=$('price-out');const z=sizeInfo();
 const chipOf=()=>state.style==='roman'&&fam().weave?'woven':state.style;
 // Woven: see-through by default; a light-filtering liner stops the view, a blackout liner stops the light.
 const LINER_LIGHT={none:'sheer',filter:'filtering',dark:'blackout'},LIGHT_LINER={sheer:'none',filtering:'filter',blackout:'dark'};
-const famLight=x=>x.light||(x.blackout?'blackout':'filtering');
+const famLight=lightClass;
 const lightOf=()=>fam().weave?LINER_LIGHT[state.liner]||'sheer':famLight(fam());
 const linerName=()=>fam().weave?{none:'',filter:'light-filtering liner',dark:'blackout liner'}[state.liner]||'':'';
 const typeFams=(chip,light)=>{const style=chip==='woven'?'roman':chip;return CATALOG[style].families.filter(x=>(chip==='woven'?x.weave:!x.weave)&&(light==null||famLight(x)===light));};
@@ -215,7 +219,7 @@ const RECS={'living-room':{text:'a <b>Roman in Raw Linen</b> for living rooms',c
  nursery:{text:'a <b>blackout Roller</b> for nurseries',chip:'roller',f:'Matte',c:'White'},
  kitchen:{text:'a <b>Woven</b> shade for kitchens',chip:'woven',f:'Grasscloth',c:'Warm Tan'},
  'home-office':{text:'a <b>solar screen Roller</b> for home offices',chip:'roller',f:'Clear View',c:'Pure White'},
- bathroom:{text:'a <b>light-filtering Roller</b> for bathrooms: light in, privacy all day',chip:'roller',f:'Drift',c:'Off White'},
+ bathroom:{text:'a <b>blackout Roller</b> for bathroom privacy',chip:'roller',f:'Canvas',c:'Alabaster'},
  'dining-room':{text:'a <b>Roman</b> for dining rooms',chip:'roman',f:'Raw Linen',c:'Cream'}};
 function setLook(chip,family,color){const style=chip==='woven'?'roman':chip;state.style=style;state.family=family;state.colorName=color;syncFamily(true);renderOptions();rebuild();lighting();refresh();document.body.classList.add('designed');}
 function updatePick(){
@@ -235,7 +239,8 @@ function updatePick(){
  $('sz-price-num').textContent=z.price?SITE.money(z.price)+(z.estimate?'*':''):'—';
  $('sz-cta-sub').textContent=z.price?`${z.text.replace(' wide x ',' × ').replace(' high','').replace(/"/g,'')} · ${SITE.money(z.price)}`:'Add your size to see your price';
  const rn=curRoom();if(rn)$('room-name').textContent=rn.label;
- if(DANA_PICKS){
+ if(state.room!=='mine'&&$('rec').classList.contains('dana-picks')){$('rec').classList.remove('dana-picks');document.querySelector('.dp-strip')?.remove();}
+ if(DANA_PICKS&&state.room==='mine'){
   const box=$('rec');if(!box.classList.contains('dana-picks')){box.classList.add('dana-picks');$('rec-apply').hidden=true;
    const strip=document.createElement('div');strip.className='dp-strip';strip.innerHTML=DANA_PICKS.map((p,i)=>`<button type="button" data-dpick="${i}"><b>${DANA_SLOTS[i]||'Pick '+(i+1)}</b><span>${p.f} ${p.chip==='woven'?'Woven':(CATALOG[p.chip]?.label||p.chip)}</span></button>`).join('');box.after(strip);}
   const cur=DANA_PICKS.findIndex(p=>p.chip===chip&&p.f===f.name&&p.c===c.name);
@@ -244,7 +249,11 @@ function updatePick(){
  }else if(state.room==='mine'){
  $('rec-text').innerHTML='Text Dana this photo and she\'ll pick shades that fit this exact opening.';const ap=$('rec-apply');ap.textContent='Text Dana';ap.removeAttribute('aria-pressed');
  }else{
- const rec=RECS[state.room]||RECS['living-room'];$('rec-text').innerHTML=`Dana recommends ${rec.text}`;
+ const rec=RECS[state.room]||RECS['living-room'];
+ $('rec-apply').hidden=false;
+ const advice=roomAdvice(f,state);
+ if(advice)$('rec-text').textContent=advice;
+ else $('rec-text').innerHTML=`Dana recommends ${rec.text}`;
  const applied=chip===rec.chip&&f.name===rec.f;const ap=$('rec-apply');ap.setAttribute('aria-pressed',String(applied));ap.textContent=applied?'Applied':'Apply';}
 }
 document.addEventListener('click',e=>{
@@ -319,7 +328,18 @@ async function warmShaders(){
 async function start3D(){try{
  await yieldUI();
  configureTextureImages(Object.fromEntries(await Promise.all(['linen'].map(loadImage))));
- scene=new THREE.Scene();renderer=new THREE.WebGLRenderer({alpha:true,antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setClearColor(0x000000,0);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+ const probe=document.createElement('canvas');
+ if(!probe.getContext('webgl2',{alpha:true,antialias:true,powerPreference:'high-performance'})){
+  fallback=true;
+  await myRoomReady;if(state.room==='mine'&&!myRoom)state.room='living-room';addMyRoomButton();
+  roomPlate=createFallback($('room-plate'));
+  const room=curRoom();await roomPlate.load(room);
+  installation={setWindow:aspectFactor,setExterior(){}};
+  $('inspect-toggle').hidden=true;$('window-glow').hidden=true;
+  applyWindow(room);setRoomHotspot(room);if(!mechanism)rebuild();lighting();refresh();frameWindow(room);
+  $('loading').remove();frame=requestAnimationFrame(frameLoop);return;
+ }
+ scene=new THREE.Scene();renderer=new THREE.WebGLRenderer({canvas:probe,alpha:true,antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setClearColor(0x000000,0);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
  $('shade-canvas').append(renderer.domElement);renderer.domElement.setAttribute('aria-label','Moving three-dimensional shade');
  await yieldUI();
  roomPlate=createRoomPlateRenderer($('room-plate'));
@@ -342,7 +362,7 @@ async function start3D(){try{
  // First build, split across tasks (rebuild() does the same steps in one go for later changes).
  ensureWoven(state.fabric);mechanism=createMechanism({style:state.style,fabric:state.fabric,fold:foldsApply()?state.fold:'flat',color:shadeColor(),valance:state.style==='roller'?valanceFor(hex()):null,width:1.66*winK,height:1.30});
  await yieldUI();
- mechanism.update({drop:actualDrop,openness:actualOpen});scene.add(mechanism.root);positionModel();
+ mechanism.update({drop:actualDrop,openness:actualOpen});scene?.add(mechanism.root);positionModel();
  await yieldUI();
  lighting();
  await yieldUI();
@@ -469,7 +489,7 @@ document.addEventListener('click',e=>{
 goStep('fabric');
 /* Day / Night: night shows privacy and the room lit from inside */
 const PHASES=['Morning','Midday','Evening','Night'];let dayAnim=null;
-function setTod(t){state.tod=t;state.mood=t<.5?'morning':t<1.5?'afternoon':'evening';state.lamp=t>1.15;state.lampFade=Math.min(1,Math.max(0,(t-1.15)/.55));const i=t<.45?0:t<1.2?1:t<1.85?2:3;$('day-label').textContent=PHASES[i];lighting();refresh();}
+function setTod(t){$('dtn').value=String(t*50);state.tod=t;state.mood=t<.5?'morning':t<1.5?'afternoon':'evening';state.lamp=t>1.15&&!!curRoom()?.lamp;state.lampFade=Math.min(1,Math.max(0,(t-1.15)/.55));const i=t<.45?0:t<1.2?1:t<1.85?2:3;$('day-label').textContent=PHASES[i];lighting();refresh();}
 $('play-day').addEventListener('click',()=>{if(dayAnim)return;const from=(state.tod??1)>1.9?2:0,to=from===0?2:1,t0=performance.now(),dur=from===0?1500:700;
  $('play-day').classList.add('playing');engaged('day');
  const step=now=>{const k=Math.min(1,(now-t0)/dur),e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;setTod(from+(to-from)*e);
@@ -490,7 +510,7 @@ function applyWindow(room){
  const k=installation.setWindow(windowCorners(room),w.glass,{ownPhoto:room.id==='mine'});
  $('viewport').classList.toggle('own-room',room.id==='mine');
  if(Math.abs(k-winK)>1e-3){winK=k;if(mechanism)rebuild();}
- if(inspectCamera){size();frameWindow(room);}
+ if(inspectCamera||fallback){size();frameWindow(room);}
 }
 // On phones the room view is small, so open "Your room" zoomed onto the window (pinch or − to see the room).
 function frameWindow(room){
