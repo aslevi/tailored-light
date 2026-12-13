@@ -65,8 +65,8 @@ function zebraMaterial(base,pitch,ownedTextures){
     // makes the returning layer align at phase zero, even with flipped image V.
     const i=(y*512+x)*4,solid=y<272||y>=752,warp=x%12<2,weft=y%12<2;
     const grain=(Math.sin(x*1.71+y*.39)+Math.sin(y*2.14+x*.23))*5;
-    const v=solid?239+grain:(warp||weft?235:255);
-    data[i]=v;data[i+1]=v-2;data[i+2]=v-6;data[i+3]=solid?255:(warp&&weft?130:warp||weft?76:0);
+    const v=solid?235+grain+5*Math.sin(y*.27)+3*Math.sin(x*.09):(warp||weft?235:255);
+    data[i]=v;data[i+1]=v-2;data[i+2]=v-6;data[i+3]=solid?255:(warp&&weft?184:warp||weft?113:9);
   }
   ctx.putImageData(im,0,0);
   const map=new THREE.CanvasTexture(canvas);map.name='Zebra_continuous_woven_stripe';map.colorSpace=THREE.SRGBColorSpace;
@@ -128,6 +128,11 @@ export function createMechanism({style='roller',width=1.62,height=1.28,color='#d
   }else if(style==='roman'){
     const count=6,step=height/count,gap=.025,stack=count*gap;
     const panels=Array.from({length:count},(_,i)=>dynamicSheet(root,'Roman_soft_fold_'+(i+1),cloth,40,56));
+    // Preserve panel coordinates as the lift mechanism rewrites the weave UVs.
+    spool.geometry.setAttribute("panelUV",spool.geometry.attributes.uv.clone());
+    for(const {geometry} of panels){
+      geometry.setAttribute('panelUV',geometry.attributes.uv.clone());
+    }
     const seams=Array.from({length:count},(_,i)=>axle(root,'Roman_sewn_fold_'+(i+1),.0008,width,stitch));
     const hem=roundBox(root,'Roman_bottom_weight',width-.008,.016,.021,stitch);
     const cords=[-.35*width,0,.35*width].map((x,i)=>{
@@ -163,7 +168,7 @@ export function createMechanism({style='roller',width=1.62,height=1.28,color='#d
           const wave=Math.sin(Math.PI*v),x=(u-.5)*width*(1-.003*wave),soft=1-(2*u-1)**2;
           const relaxedSag=Math.min(.012,span*.10)*soft*wave*(.65+.35*(1-gathered));
           const shifted=clamp(v+.018*Math.sin(u*5.3+i*.73)*wave*(1-gathered),0,1);
-          const looseEdge=.0015*Math.sin(u*23+i*1.4)*wave*(.3+.7*gathered);
+          const looseEdge=.0025*Math.sin(u*23+i*1.4)*wave*(.3+.7*gathered);
           const curve=fold==='relaxed'&&i===count-1?.045*soft*v*v*(1-gathered*.7):0;
           const yy=start+span*v+relaxedSag*(fold==='flat'?.25:1)+curve;
           const z=.027+depth*profile(shifted)*(.94+.06*soft+.015*Math.sin(u*7+i*.8))+looseEdge;
