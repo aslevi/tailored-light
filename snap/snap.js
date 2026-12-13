@@ -274,6 +274,36 @@ async function getPicks(base) {
 }
 
 let busy = false;
+// Keep the customer's room as photographed. Only rectify its perspective.
+$('direct3D').addEventListener('click', async () => {
+  if (busy) return;
+  cancelDetect();
+  const q = state.corners;
+  const convex = validQuad(q) && q.every(([x,y],i) => {
+    const [a,b] = q[(i+1)%4], [c,d] = q[(i+2)%4];
+    return (a-x)*(d-y)-(b-y)*(c-x) > .001;
+  });
+  if (!convex) {
+    $('hint').textContent = 'Move the four dots to separate corners, starting at the top left.';
+    return;
+  }
+  busy = true;
+  $('direct3D').disabled = $('looksRight').disabled = true;
+  $('hint').textContent = 'Fitting the shade to your window…';
+  try {
+    const room = buildPlate(state.photo, q);
+    if (!await saveRoomForStudio(room)) throw new Error('Room storage unavailable');
+    sessionStorage.removeItem('tl-dana-picks');
+    sessionStorage.removeItem('tl-dana-note');
+    location.href = studioHref({type:'roman',family:'Raw Linen',color:'Flax'});
+  } catch {
+    $('hint').textContent = 'Could not open 3D. Check browser storage or try another photo.';
+  } finally {
+    busy = false;
+    $('direct3D').disabled = $('looksRight').disabled = false;
+  }
+});
+
 async function makeRoom() {
   if (busy) return; busy = true;
   show('working');
