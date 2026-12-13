@@ -13,6 +13,7 @@ const swatchURL=(f,c)=>SWATCH[f+'|'+c]?`url(${site('swatches/'+SWATCH[f+'|'+c]+'
 import { createMechanism } from './shade-mechanisms.js';
 import { createRoomInstallation, fitShadeCanvas, aspectFactor } from './room-installation.js';
 import { roomResponse } from './room-response.js';
+import { setDaylight } from './daylight.js';
 import { prepareClothLighting } from './cloth-lighting.js';
 import { ROOMS, roomWindow, windowCorners } from './room-catalog.js';
 // Dana's 3 picks for this customer (from a texted link via /snap/): [{id:"type|Family|Color", reason}].
@@ -131,11 +132,16 @@ function lighting(){
    installation.lightField.gaps.value=wl==='none'?.45:0;installation.lightField.meanLum.value=Math.pow(lum,2.2);
   }else{
    if(installation.lightField.gaps)installation.lightField.gaps.value=0;
-   m.emissive.copy(m.color).lerp(new THREE.Color('#ffe9c6'),.24);m.emissiveMap=m.map;m.emissiveIntensity=Math.max(response.backscatter,/^(r|rp)-/.test(state.fabric)?.30*day:0);
+   m.emissive.copy(m.color).lerp(new THREE.Color('#ffe9c6'),.24);m.emissiveMap=m.map;m.emissiveIntensity=clothTrans===0?0:response.backscatter;
   }
   if(m.name==='Sewn_hems'){m.emissiveIntensity*=.18;continue;}
+  if(!fam().weave){
+   const transmit=clothTrans===0?0:state.style==='zebra'?.43:fl==='screen'?.53:fl==='sheer'?.86:state.style==='roman'?.94:.68;
+   const practical=state.lamp||state.ceiling;
+   setDaylight(m,{style:state.style,widthScale:winK,day:state.inspect?0:day*(practical?.65:1),transmit});
+  }
   if(state.style!=='zebra'){
-   prepareClothLighting(m,installation.lightField);
+   if(fam().weave)prepareClothLighting(m,installation.lightField);
    m.roughness=.98;m.sheen=.28;m.normalScale?.set(/^(reed|w-)/.test(state.fabric)?.9:/^(r|rp)-/.test(state.fabric)?.55:state.fabric==='stripe'?.5:.36,/^(reed|w-)/.test(state.fabric)?.9:/^(r|rp)-/.test(state.fabric)?.55:state.fabric==='stripe'?.5:.36);
    const transparent=response.clothOpacity<1;
    if(m.transparent!==transparent){m.transparent=transparent;m.needsUpdate=true;}
